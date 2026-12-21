@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Kavach</string>
+    <string name="accessibility_desc">Kavach इससे सिर्फ ये देखता है कि अभी कौन-सा app, website या search खुला है, ताकि Strict Mode में blocked चीज़ें बंद कर सके। कोई data कहीं नहीं भेजा जाता।</string>
+    <string name="admin_desc">Strict Mode के दौरान Kavach को हटने/बंद होने से बचाता है।</string>
+</resources>

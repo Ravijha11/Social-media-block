@@ -1,0 +1,60 @@
+name: Build Kavach APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Signing key (GitHub Secrets से)
+        env:
+          KS_B64: ${{ secrets.KAVACH_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            mkdir -p keystore
+            echo "$KS_B64" | base64 -d > keystore/kavach.jks
+            echo "Signing key मिल गई ✅"
+          else
+            echo "::warning::KAVACH_KEYSTORE_B64 secret नहीं है — debug key से sign होगा (updates नहीं चलेंगे)"
+          fi
+
+      - name: Build APK
+        env:
+          KAVACH_STORE_PASS: ${{ secrets.KAVACH_STORE_PASS }}
+          KAVACH_KEY_PASS: ${{ secrets.KAVACH_STORE_PASS }}
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk Kavach.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Kavach-apk
+          path: Kavach.apk
+
+      - name: Release (phone से download / in-app update के लिए)
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Kavach v1.0.${{ github.run_number }}
+          files: |
+            Kavach.apk
+            laptop/Kavach-Laptop-Setup.ps1
+            laptop/Run-Kavach-Setup.bat
+          make_latest: "true"

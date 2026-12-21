@@ -1,0 +1,220 @@
+package com.mukul.kavach
+
+import android.app.PendingIntent
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.os.UserManager
+import android.provider.Settings
+import android.util.Log
+import android.view.accessibility.AccessibilityManager
+import org.json.JSONArray
+
+/**
+ * Device Owner की ताक़त से system-level lock.
+ * सारे functions background thread से call करें (DNS वाला काम slow है)।
+ */
+object Policy {
+    private const val TAG = "KavachPolicy"
+    const val DNS_HOST = "adult-filter-dns.cleanbrowsing.org"
+
+    /** यही restriction "lock चल रहा है" का निशान भी है (tamper पकड़ने के लिए)। */
+    private const val MARKER = UserManager.DISALLOW_SAFE_BOOT
+
+    private fun lockRestrictions(): List<String> = buildList {
+        add(UserManager.DISALLOW_SAFE_BOOT)                 // Safe mode बंद
+        add(UserManager.DISALLOW_FACTORY_RESET)             // Settings से reset बंद
+        add(UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES)   // APK file से install बंद
+        add(UserManager.DISALLOW_CONFIG_VPN)                // VPN से bypass बंद
+        add(UserManager.DISALLOW_DEBUGGING_FEATURES)        // ADB / Developer options बंद
+        add(UserManager.DISALLOW_ADD_USER)                  // दूसरा user/guest बंद
+        add(UserManager.DISALLOW_ADD_MANAGED_PROFILE)       // Work profile बंद
+        if (Build.VERSION.SDK_INT >= 28) {
+            add(UserManager.DISALLOW_USER_SWITCH)
+            add(UserManager.DISALLOW_CONFIG_DATE_TIME)      // date/time बदलना बंद
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            add(UserManager.DISALLOW_CONFIG_PRIVATE_DNS)    // Private DNS बदलना बंद
+            add(UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY)
+        }
+        if (Build.VERSION.SDK_INT >= 34) add("no_add_clone_profile") // Dual apps / Second space बंद
+    }
+
+    fun admin(ctx: Context) = ComponentName(ctx, AdminReceiver::class.java)
+    private fun dpm(ctx: Context) = ctx.getSystemService(DevicePolicyManager::class.java)
+
+    fun isDeviceOwner(ctx: Context): Boolean = dpm(ctx).isDeviceOwnerApp(ctx.packageName)
+
+    private fun markerSet(ctx: Context): Boolean = try {
+        dpm(ctx).getUserRestrictions(admin(ctx)).getBoolean(MARKER, false)
+    } catch (_: Exception) { false }
+
+    // -------------------------------------------------------------- main loop
+
+    /** हर थोड़ी देर में चलता है: lock लागू रखो / समय पूरा हो तो हटाओ / छेड़छाड़ पकड़ो। */
+    @Synchronized
+    fun enforce(ctx: Context) {
+        LockStore.init(ctx)
+        val owner = isDeviceOwner(ctx)
+
+        // Data clear करके lock तोड़ने की कोशिश: system में restriction है पर app का data खाली
+        if (owner && LockStore.isIdle() && markerSet(ctx)) {
+            Log.w(TAG, "Tamper detected → lock restart")
+            LockStore.restartAfterTamper()
+        }
+
+        if (LockStore.needsLift()) {
+            liftLock(ctx)
+            return
+        }
+        if (!LockStore.isActive()) return
+
+        ensureAccessibility(ctx)
+        if (!owner) return
+        applyRestrictions(ctx)
+        applyChromePolicy(ctx)
+        applyPrivateDns(ctx)
+        hideInstalledBlocked(ctx)
+    }
+
+    fun startLock(ctx: Context, days: Long): Boolean {
+        if (!LockStore.start(days)) return false
+        enforce(ctx)
+        return true
+    }
+
+    private fun applyRestrictions(ctx: Context) {
+        val d = dpm(ctx); val a = admin(ctx)
+        for (r in lockRestrictions()) {
+            try { d.addUserRestriction(a, r) } catch (e: Exception) { Log.w(TAG, "restriction $r: $e") }
+        }
+        try { d.setUninstallBlocked(a, ctx.packageName, true) } catch (_: Exception) {}
+        if (Build.VERSION.SDK_INT >= 30) {
+            try { d.setAutoTimeEnabled(a, true) } catch (_: Exception) {}
+        }
+    }
+
+    /** Chrome की अपनी enterprise policies: websites block, SafeSearch, Incognito बंद। */
+    private fun applyChromePolicy(ctx: Context) {
+        val b = Bundle().apply {
+            putString("URLBlocklist", JSONArray(Rules.blockedDomains()).toString())
+            putBoolean("ForceGoogleSafeSearch", true)
+            putInt("IncognitoModeAvailability", 1)
+            putString("DnsOverHttpsMode", "off")
+            if (Rules.isOn(Category.ADULT)) putInt("SafeSitesFilterBehavior", 1)
+        }
+        try { dpm(ctx).setApplicationRestrictions(admin(ctx), Rules.CHROME, b) } catch (e: Exception) { Log.w(TAG, "chrome: $e") }
+    }
+
+    /** पूरे phone का DNS → CleanBrowsing Adult Filter (adult sites बंद + Google SafeSearch) */
+    private fun applyPrivateDns(ctx: Context) {
+        if (Build.VERSION.SDK_INT < 29 || !Rules.isOn(Category.ADULT)) return
+        val d = dpm(ctx); val a = admin(ctx)
+        try {
+            val already = d.getGlobalPrivateDnsMode(a) == DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME &&
+                d.getGlobalPrivateDnsHost(a) == DNS_HOST
+            if (!already) d.setGlobalPrivateDnsModeSpecifiedHost(a, DNS_HOST)
+        } catch (e: Exception) { Log.w(TAG, "dns: $e") }
+    }
+
+    /** पहले से installed blocked apps को छुपा दो (data बचा रहता है, lock के बाद वापस)। */
+    @Suppress("DEPRECATION")
+    private fun hideInstalledBlocked(ctx: Context) {
+        val d = dpm(ctx); val a = admin(ctx)
+        val pm = ctx.packageManager
+        val installed = try { pm.getInstalledPackages(0) } catch (_: Exception) { emptyList() }
+        for (p in installed) {
+            val pkg = p.packageName
+            if (Rules.isBlockedPackage(ctx, pkg)) {
+                try {
+                    if (d.setApplicationHidden(a, pkg, true)) LockStore.addHidden(pkg)
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
+    /** Lock के दौरान नया app install हुआ: blocked है तो तुरंत छुपाओ और हटा दो। */
+    fun onPackageAdded(ctx: Context, pkg: String) {
+        LockStore.init(ctx)
+        if (!LockStore.isActive() || !Rules.isBlockedPackage(ctx, pkg)) return
+        if (!isDeviceOwner(ctx)) return
+        try { dpm(ctx).setApplicationHidden(admin(ctx), pkg, true) } catch (_: Exception) {}
+        if (pkg in LockStore.hiddenApps()) return // पुराना app था (update हुआ) — बस छुपा रहने दो
+        uninstallSilently(ctx, pkg)
+    }
+
+    fun uninstallSilently(ctx: Context, pkg: String) {
+        try {
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+            val pi = PendingIntent.getBroadcast(
+                ctx, pkg.hashCode(), Intent(ctx, InstallResultReceiver::class.java), flags,
+            )
+            ctx.packageManager.packageInstaller.uninstall(pkg, pi.intentSender)
+        } catch (e: Exception) { Log.w(TAG, "uninstall $pkg: $e") }
+    }
+
+    /** समय पूरा → सब कुछ वापस normal. */
+    private fun liftLock(ctx: Context) {
+        if (isDeviceOwner(ctx)) {
+            val d = dpm(ctx); val a = admin(ctx)
+            for (r in lockRestrictions()) {
+                if (r == MARKER) continue
+                try { d.clearUserRestriction(a, r) } catch (_: Exception) {}
+            }
+            try { d.setUninstallBlocked(a, ctx.packageName, false) } catch (_: Exception) {}
+            try { d.setApplicationRestrictions(a, Rules.CHROME, Bundle()) } catch (_: Exception) {}
+            if (Build.VERSION.SDK_INT >= 29) {
+                try { d.setGlobalPrivateDnsModeOpportunistic(a) } catch (_: Exception) {}
+            }
+            for (pkg in LockStore.hiddenApps()) {
+                try { d.setApplicationHidden(a, pkg, false) } catch (_: Exception) {}
+            }
+            LockStore.clearHidden()
+            // निशान सबसे आख़िर में हटाओ, ताकि बीच में crash हो तो दोबारा lift हो सके
+            try { d.clearUserRestriction(a, MARKER) } catch (_: Exception) {}
+        }
+        LockStore.markIdle()
+    }
+
+    /** Lock खत्म होने के बाद ही Device Owner हटाया जा सकता है। */
+    fun removeDeviceOwner(ctx: Context): Boolean {
+        if (LockStore.isActive() || !isDeviceOwner(ctx)) return false
+        return try {
+            dpm(ctx).clearDeviceOwnerApp(ctx.packageName)
+            true
+        } catch (_: Exception) { false }
+    }
+
+    // ---------------------------------------------------------- accessibility
+
+    fun isAccessibilityOn(ctx: Context): Boolean {
+        val am = ctx.getSystemService(AccessibilityManager::class.java)
+        return am.getEnabledAccessibilityServiceList(-1 /* FEEDBACK_ALL_MASK */)
+            .any { it.resolveInfo.serviceInfo.packageName == ctx.packageName }
+    }
+
+    fun hasSecureSettings(ctx: Context): Boolean =
+        ctx.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") == PackageManager.PERMISSION_GRANTED
+
+    /** WRITE_SECURE_SETTINGS मिली हो तो accessibility अपने-आप चालू कर दो (कोई बंद करे तो फिर चालू)। */
+    fun ensureAccessibility(ctx: Context): Boolean {
+        if (isAccessibilityOn(ctx)) return true
+        if (!hasSecureSettings(ctx)) return false
+        return try {
+            val me = ComponentName(ctx, GuardService::class.java).flattenToString()
+            val cr = ctx.contentResolver
+            val current = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
+            if (!current.split(':').contains(me)) {
+                val updated = if (current.isBlank()) me else "$current:$me"
+                Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, updated)
+            }
+            Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+            true
+        } catch (e: Exception) { Log.w(TAG, "a11y: $e"); false }
+    }
+}
