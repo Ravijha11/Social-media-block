@@ -13,11 +13,11 @@ val ksAlias = env("KAVACH_KEY_ALIAS") ?: "kavach"
 val ksKeyPass = env("KAVACH_KEY_PASS") ?: ksPass
 
 android {
-    namespace = "com.mukul.kavach"
+    namespace = "com.ravi.kavach"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.mukul.kavach"
+        applicationId = "com.ravi.kavach"
         minSdk = 29
         targetSdk = 35
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()

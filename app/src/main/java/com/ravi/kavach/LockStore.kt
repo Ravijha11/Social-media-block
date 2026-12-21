@@ -1,4 +1,4 @@
-package com.mukul.kavach
+package com.ravi.kavach
 
 import android.content.Context
 import android.content.SharedPreferences
@@ -35,6 +35,16 @@ object LockStore {
     private const val K_COUNT = "block_count"
     private const val K_GOAL = "goal"
     private const val K_TAMPER = "tamper_count"
+    private const val K_DAY = "day_key"
+    private const val K_TODAY_BLOCKS = "today_blocks"
+    private const val K_TODAY_FOCUS = "today_focus_min"
+    private const val K_TOTAL_FOCUS = "total_focus_min"
+    private const val K_STREAK = "focus_streak"
+    private const val K_LAST_FOCUS_DAY = "last_focus_day"
+    private const val K_FOCUS_UNTIL = "focus_until"
+    private const val K_FOCUS_LEN = "focus_len"
+    private const val K_FOCUS_YT = "focus_yt"
+    private const val K_SOS = "sos_count"
 
     private lateinit var prefs: SharedPreferences
     private lateinit var appContext: Context
@@ -189,8 +199,94 @@ object LockStore {
 
     // ------------------------------------------------------------------ stats
 
+    private fun dayKey(offsetDays: Int = 0): String =
+        java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US)
+            .format(java.util.Date(System.currentTimeMillis() + offsetDays * DAY_MS))
+
+    /** नया दिन शुरू हुआ तो "आज" वाले counters reset */
+    @Synchronized
+    private fun rollDay() {
+        val today = dayKey()
+        if (prefs.getString(K_DAY, "") != today) {
+            prefs.edit().putString(K_DAY, today).putInt(K_TODAY_BLOCKS, 0).putInt(K_TODAY_FOCUS, 0).apply()
+        }
+    }
+
     fun blockCount(): Int = prefs.getInt(K_COUNT, 0)
-    fun incrementBlockCount() = prefs.edit().putInt(K_COUNT, blockCount() + 1).apply()
+    fun todayBlocks(): Int { rollDay(); return prefs.getInt(K_TODAY_BLOCKS, 0) }
+
+    @Synchronized
+    fun incrementBlockCount() {
+        rollDay()
+        prefs.edit()
+            .putInt(K_COUNT, blockCount() + 1)
+            .putInt(K_TODAY_BLOCKS, prefs.getInt(K_TODAY_BLOCKS, 0) + 1)
+            .apply()
+    }
+
+    /** Lock शुरू हुए कितने दिन हो गए (= कितने दिन से strong) */
+    fun strongDays(): Long =
+        if (isActive()) ((totalMs() - remainingMs()) / DAY_MS).coerceAtLeast(0L) else 0L
+
+    // ------------------------------------------------------------ focus timer
+
+    fun startFocus(minutes: Int, blockYoutube: Boolean) {
+        prefs.edit()
+            .putLong(K_FOCUS_UNTIL, System.currentTimeMillis() + minutes * 60_000L)
+            .putInt(K_FOCUS_LEN, minutes)
+            .putBoolean(K_FOCUS_YT, blockYoutube)
+            .apply()
+    }
+
+    fun stopFocus() = prefs.edit().putLong(K_FOCUS_UNTIL, 0L).apply()
+
+    fun focusLengthMin(): Int = prefs.getInt(K_FOCUS_LEN, 25)
+
+    /** Focus में कितना समय बाकी। पूरा हुआ तो minutes और streak में जोड़ देता है। */
+    @Synchronized
+    fun focusRemainingMs(): Long {
+        val until = prefs.getLong(K_FOCUS_UNTIL, 0L)
+        if (until <= 0L) return 0L
+        val left = until - System.currentTimeMillis()
+        if (left > 0L) {
+            // घड़ी पीछे करके focus लंबा/छोटा करने से बचाव: कभी भी तय लंबाई से ज़्यादा नहीं
+            return left.coerceAtMost(focusLengthMin() * 60_000L)
+        }
+        completeFocus()
+        return 0L
+    }
+
+    private fun completeFocus() {
+        rollDay()
+        val mins = focusLengthMin()
+        val today = dayKey()
+        val last = prefs.getString(K_LAST_FOCUS_DAY, "")
+        val streak = when (last) {
+            today -> prefs.getInt(K_STREAK, 1)
+            dayKey(-1) -> prefs.getInt(K_STREAK, 0) + 1
+            else -> 1
+        }
+        prefs.edit()
+            .putLong(K_FOCUS_UNTIL, 0L)
+            .putInt(K_TODAY_FOCUS, prefs.getInt(K_TODAY_FOCUS, 0) + mins)
+            .putInt(K_TOTAL_FOCUS, prefs.getInt(K_TOTAL_FOCUS, 0) + mins)
+            .putInt(K_STREAK, streak)
+            .putString(K_LAST_FOCUS_DAY, today)
+            .apply()
+    }
+
+    fun focusBlocksYoutube(): Boolean = prefs.getBoolean(K_FOCUS_YT, true) && focusRemainingMs() > 0L
+    fun todayFocusMin(): Int { rollDay(); return prefs.getInt(K_TODAY_FOCUS, 0) }
+    fun totalFocusMin(): Int = prefs.getInt(K_TOTAL_FOCUS, 0)
+
+    /** लगातार कितने दिन focus session पूरा किया (आज या कल तक का) */
+    fun focusStreak(): Int {
+        val last = prefs.getString(K_LAST_FOCUS_DAY, "")
+        return if (last == dayKey() || last == dayKey(-1)) prefs.getInt(K_STREAK, 0) else 0
+    }
+
+    fun sosCount(): Int = prefs.getInt(K_SOS, 0)
+    fun incrementSos() = prefs.edit().putInt(K_SOS, sosCount() + 1).apply()
     fun tamperCount(): Int = prefs.getInt(K_TAMPER, 0)
 
     fun goal(): String = prefs.getString(K_GOAL, "Banking Exam crack करना है") ?: ""

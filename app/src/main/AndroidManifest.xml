@@ -39,7 +39,7 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleTask"
-            android:taskAffinity="com.mukul.kavach.blocked" />
+            android:taskAffinity="com.ravi.kavach.blocked" />
 
         <service
             android:name=".GuardService"

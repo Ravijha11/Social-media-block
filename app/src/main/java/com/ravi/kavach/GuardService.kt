@@ -1,4 +1,4 @@
-package com.mukul.kavach
+package com.ravi.kavach
 
 import android.accessibilityservice.AccessibilityService
 import android.content.BroadcastReceiver
@@ -75,6 +75,15 @@ class GuardService : AccessibilityService() {
         event ?: return
         val pkg = event.packageName?.toString() ?: return
         if (pkg == packageName) return
+
+        // Focus session: YouTube भी बंद (Strict Mode चले या न चले)
+        if (pkg == Rules.YOUTUBE && event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            LockStore.focusBlocksYoutube()
+        ) {
+            goHomeAndShow("Focus चल रहा है — YouTube बाद में")
+            return
+        }
+
         if (!LockStore.isActiveFast()) return
 
         // हर 10 मिनट में policies दोबारा लागू

@@ -1,4 +1,4 @@
-package com.mukul.kavach
+package com.ravi.kavach
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.isSystemInDarkTheme

@@ -12,9 +12,17 @@ Banking exam की तैयारी के लिए एक ऐसा lock �
 | LinkedIn, Reddit, Discord | app + website |
 | WhatsApp Business | सिर्फ Business — normal WhatsApp चलता रहेगा |
 | Dating / live chat | Tinder, Bumble, Hinge, Bigo Live… |
-| दूसरे browsers | Firefox, Opera, Brave, Edge, UC, Mi Browser… (सिर्फ Chrome चलेगा) |
-| Adult content | Family DNS + Chrome SafeSites + Google SafeSearch + गलत search typing पर रोक |
+| AI girlfriend / companion | Character.AI, Replika, Chai, Talkie, Janitor… (ChatGPT, Gemini, Claude चलते रहेंगे) |
+| Lock तोड़ने वाले tools | **हर VPN app** (अपने-आप पहचान), Parallel Space / Dual Space / VMOS, APKPure / Aptoide / F-Droid / GetApps, Shizuku, LADB, Termux, DNS changers, Tor |
+| दूसरे browsers | Firefox, Opera, Brave, Edge, UC, Mi Browser… **और हर नया browser** (अपने-आप पहचान) — सिर्फ Chrome चलेगा |
+| Adult content | Family DNS (adult + proxy sites बंद, Google/YouTube SafeSearch) + Chrome SafeSites + गलत search typing पर रोक |
 | YouTube Shorts | YouTube चलेगा, Shorts नहीं |
+
+## और features
+
+- **🆘 SOS (Urge) button:** मन भटके तो दबाइए — 60 सेकंड breathing, आपका लक्ष्य, "कितने दिन से strong", और क्या करें।
+- **⏱️ Deep Focus timer:** 25 / 50 / 90 / 120 मिनट; Focus में YouTube भी बंद। रोज़ के मिनट, 🔥 streak, कुल घंटे।
+- **📊 Stats:** कितने दिन से strong, आज कितनी बार रोका, कुल कितनी बार।
 
 ## Lock कितना पक्का है (Device Owner mode)
 
@@ -63,8 +71,8 @@ Lock के दौरान ये सब **बंद** रहता है:
    ```
    adb devices
    adb install Kavach.apk
-   adb shell dpm set-device-owner com.mukul.kavach/.AdminReceiver
-   adb shell pm grant com.mukul.kavach android.permission.WRITE_SECURE_SETTINGS
+   adb shell dpm set-device-owner com.ravi.kavach/.AdminReceiver
+   adb shell pm grant com.ravi.kavach android.permission.WRITE_SECURE_SETTINGS
    ```
    `Success: Device owner set to package…` दिखना चाहिए।
 4. अब सारे accounts **वापस जोड़ लें**।

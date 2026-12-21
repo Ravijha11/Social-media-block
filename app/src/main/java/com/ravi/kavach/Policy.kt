@@ -1,4 +1,4 @@
-package com.mukul.kavach
+package com.ravi.kavach
 
 import android.app.PendingIntent
 import android.app.admin.DevicePolicyManager
@@ -20,7 +20,7 @@ import org.json.JSONArray
  */
 object Policy {
     private const val TAG = "KavachPolicy"
-    const val DNS_HOST = "adult-filter-dns.cleanbrowsing.org"
+    const val DNS_HOST = "family-filter-dns.cleanbrowsing.org"
 
     /** यही restriction "lock चल रहा है" का निशान भी है (tamper पकड़ने के लिए)। */
     private const val MARKER = UserManager.DISALLOW_SAFE_BOOT
@@ -110,7 +110,7 @@ object Policy {
         try { dpm(ctx).setApplicationRestrictions(admin(ctx), Rules.CHROME, b) } catch (e: Exception) { Log.w(TAG, "chrome: $e") }
     }
 
-    /** पूरे phone का DNS → CleanBrowsing Adult Filter (adult sites बंद + Google SafeSearch) */
+    /** पूरे phone का DNS → CleanBrowsing Family Filter (adult + proxy/VPN sites बंद, Google/YouTube SafeSearch) */
     private fun applyPrivateDns(ctx: Context) {
         if (Build.VERSION.SDK_INT < 29 || !Rules.isOn(Category.ADULT)) return
         val d = dpm(ctx); val a = admin(ctx)
@@ -140,6 +140,7 @@ object Policy {
     /** Lock के दौरान नया app install हुआ: blocked है तो तुरंत छुपाओ और हटा दो। */
     fun onPackageAdded(ctx: Context, pkg: String) {
         LockStore.init(ctx)
+        Rules.invalidateCaches(pkg)
         if (!LockStore.isActive() || !Rules.isBlockedPackage(ctx, pkg)) return
         if (!isDeviceOwner(ctx)) return
         try { dpm(ctx).setApplicationHidden(admin(ctx), pkg, true) } catch (_: Exception) {}

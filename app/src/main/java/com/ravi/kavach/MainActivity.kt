@@ -1,6 +1,6 @@
 @file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 
-package com.mukul.kavach
+package com.ravi.kavach
 
 import android.content.ComponentName
 import android.content.Context
@@ -14,6 +14,12 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -55,8 +61,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-const val CMD_OWNER = "adb shell dpm set-device-owner com.mukul.kavach/.AdminReceiver"
-const val CMD_SECURE = "adb shell pm grant com.mukul.kavach android.permission.WRITE_SECURE_SETTINGS"
+const val CMD_OWNER = "adb shell dpm set-device-owner com.ravi.kavach/.AdminReceiver"
+const val CMD_SECURE = "adb shell pm grant com.ravi.kavach android.permission.WRITE_SECURE_SETTINGS"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -87,6 +93,13 @@ private data class UiState(
     val categories: Set<String>,
     val count: Int,
     val tamper: Int,
+    val todayBlocks: Int,
+    val strongDays: Long,
+    val focusLeftMs: Long,
+    val focusLenMin: Int,
+    val todayFocusMin: Int,
+    val focusStreak: Int,
+    val totalFocusMin: Int,
 )
 
 private fun readState(ctx: Context): UiState {
@@ -102,6 +115,13 @@ private fun readState(ctx: Context): UiState {
         categories = LockStore.enabledCategories(),
         count = LockStore.blockCount(),
         tamper = LockStore.tamperCount(),
+        todayBlocks = LockStore.todayBlocks(),
+        strongDays = LockStore.strongDays(),
+        focusLeftMs = LockStore.focusRemainingMs(),
+        focusLenMin = LockStore.focusLengthMin(),
+        todayFocusMin = LockStore.todayFocusMin(),
+        focusStreak = LockStore.focusStreak(),
+        totalFocusMin = LockStore.totalFocusMin(),
     )
 }
 
@@ -117,7 +137,7 @@ private fun KavachRoot() {
         }
     }
     val ready = state.owner && state.a11y
-    var tab by remember { mutableIntStateOf(if (ready || state.active) 0 else 2) }
+    var tab by remember { mutableIntStateOf(if (ready || state.active) 0 else 3) }
 
     Scaffold(
         topBar = {
@@ -138,16 +158,18 @@ private fun KavachRoot() {
         bottomBar = {
             NavigationBar {
                 NavItem(tab == 0, Icons.Filled.Home, "होम") { tab = 0 }
-                NavItem(tab == 1, Icons.Filled.List, "Block list") { tab = 1 }
-                NavItem(tab == 2, Icons.Filled.Settings, "Setup", badge = !ready) { tab = 2 }
+                NavItem(tab == 1, Icons.Filled.PlayArrow, "Focus") { tab = 1 }
+                NavItem(tab == 2, Icons.Filled.List, "Block list") { tab = 2 }
+                NavItem(tab == 3, Icons.Filled.Settings, "Setup", badge = !ready) { tab = 3 }
             }
         },
         containerColor = MaterialTheme.colorScheme.background,
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             when (tab) {
-                0 -> HomeTab(state, onGoSetup = { tab = 2 }, onGoList = { tab = 1 }, onChanged = { refresh++ })
-                1 -> BlockListTab(state, onChanged = { refresh++ })
+                0 -> HomeTab(state, onGoSetup = { tab = 3 }, onGoList = { tab = 2 }, onChanged = { refresh++ })
+                1 -> FocusTab(state, onChanged = { refresh++ })
+                2 -> BlockListTab(state, onChanged = { refresh++ })
                 else -> SetupTab(state, onChanged = { refresh++ })
             }
         }
@@ -182,12 +204,15 @@ private fun StatusPill(active: Boolean) {
 
 @Composable
 private fun HomeTab(state: UiState, onGoSetup: () -> Unit, onGoList: () -> Unit, onChanged: () -> Unit) {
+    var sos by remember { mutableStateOf(false) }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        SosButton { sos = true }
         if (state.active) ActiveDashboard(state, onGoList, onChanged) else StartCard(state, onGoSetup, onChanged)
     }
+    if (sos) SosDialog(state) { sos = false }
 }
 
 @Composable
@@ -220,8 +245,9 @@ private fun ActiveDashboard(state: UiState, onGoList: () -> Unit, onChanged: () 
     }
 
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        StatCard(Modifier.weight(1f), "${state.count}", "बार रोका")
-        StatCard(Modifier.weight(1f), "${state.categories.size}", "categories block")
+        StatCard(Modifier.weight(1f), "${state.strongDays}", "दिन से strong")
+        StatCard(Modifier.weight(1f), "${state.todayBlocks}", "आज रोका")
+        StatCard(Modifier.weight(1f), "${state.count}", "कुल रोका")
     }
 
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer), shape = RoundedCornerShape(20.dp)) {
@@ -750,5 +776,160 @@ private fun InfoCard(icon: ImageVector, tint: Color, text: String) {
             Spacer(Modifier.width(10.dp))
             Text(text, fontSize = 13.sp)
         }
+    }
+}
+
+
+// ================================================================ SOS (urge)
+
+@Composable
+private fun SosButton(onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        color = Danger.copy(alpha = 0.10f),
+        border = BorderStroke(1.dp, Danger.copy(alpha = 0.35f)),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("🆘", fontSize = 26.sp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("मन भटक रहा है? Urge आ रहा है?", fontWeight = FontWeight.Bold, color = Danger)
+                Text("यहाँ दबाइए — 60 सेकंड, फिर वापस पढ़ाई", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SosDialog(state: UiState, onDone: () -> Unit) {
+    var left by remember { mutableIntStateOf(60) }
+    LaunchedEffect(Unit) {
+        LockStore.incrementSos()
+        while (left > 0) { delay(1000); left-- }
+    }
+    val breath = rememberInfiniteTransition(label = "breath")
+    val scale by breath.animateFloat(
+        initialValue = 0.55f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(4000, easing = LinearEasing), RepeatMode.Reverse),
+        label = "scale",
+    )
+    val inhale = ((60 - left) % 8) < 4
+    Dialog(onDismissRequest = {}, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = false, dismissOnClickOutside = false)) {
+        Surface(Modifier.fillMaxSize(), color = Color(0xFF0D1020)) {
+            Column(
+                Modifier.fillMaxSize().systemBarsPadding().padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Box(Modifier.size(220.dp), contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier.size(220.dp * scale).background(Indigo.copy(alpha = 0.35f), CircleShape),
+                    )
+                    Box(
+                        Modifier.size(140.dp * scale).background(Indigo.copy(alpha = 0.7f), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {}
+                    Text("$left", color = Color.White, fontSize = 40.sp, fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.height(20.dp))
+                Text(if (inhale) "धीरे-धीरे साँस अंदर…" else "धीरे-धीरे साँस बाहर…", color = Color.White, fontSize = 22.sp)
+                Spacer(Modifier.height(24.dp))
+                Text(
+                    "ये feeling 10–15 मिनट में अपने-आप चली जाती है। इसे बस गुज़रने दीजिए।",
+                    color = Color(0xFFB7BCD6), textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(18.dp))
+                Surface(color = Color(0x22FFFFFF), shape = RoundedCornerShape(18.dp)) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("🎯 ${LockStore.goal()}", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        if (state.active) Text("${state.strongDays} दिन से strong — ये गिनती मत तोड़िए", color = Saffron, fontSize = 13.sp)
+                        Spacer(Modifier.height(8.dp))
+                        listOf(
+                            "उठिए, कमरे से बाहर जाइए, पानी पीजिए",
+                            "Phone दूसरे कमरे में रखिए",
+                            "20 push-ups या 5 मिनट तेज़ चलिए",
+                            "अभी 10 Quant / Reasoning सवाल लगाइए",
+                        ).forEach { Text("•  $it", color = Color(0xFFDDE0F0), fontSize = 14.sp) }
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
+                Button(
+                    onClick = onDone,
+                    enabled = left == 0,
+                    colors = ButtonDefaults.buttonColors(containerColor = Saffron, contentColor = Color(0xFF1F1300)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                ) { Text(if (left == 0) "मैं ठीक हूँ — पढ़ाई पर वापस" else "$left सेकंड रुकिए…") }
+            }
+        }
+    }
+}
+
+// =============================================================== FOCUS TAB
+
+@Composable
+private fun FocusTab(state: UiState, onChanged: () -> Unit) {
+    val ctx = LocalContext.current
+    var minutes by remember { mutableIntStateOf(50) }
+    var blockYt by remember { mutableStateOf(true) }
+    val running = state.focusLeftMs > 0
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        ElevatedCard(shape = RoundedCornerShape(28.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                val total = (if (running) state.focusLenMin else minutes) * 60_000L
+                val left = if (running) state.focusLeftMs else total
+                val mm = left / 60_000
+                val ss = (left / 1000) % 60
+                ProgressRing(
+                    progress = if (total > 0) left.toFloat() / total else 0f, size = 230.dp, stroke = 14.dp,
+                    track = MaterialTheme.colorScheme.surfaceVariant,
+                    color = if (running) Saffron else MaterialTheme.colorScheme.primary,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(String.format(Locale.US, "%02d:%02d", mm, ss), fontSize = 48.sp, fontWeight = FontWeight.ExtraBold)
+                        Text(if (running) "Focus चल रहा है" else "Deep Focus", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+                if (!running) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(25, 50, 90, 120).forEach { m ->
+                            FilterChip(selected = minutes == m, onClick = { minutes = m }, label = { Text("$m मिनट") })
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text("Focus में YouTube भी बंद", Modifier.weight(1f))
+                        Switch(checked = blockYt, onCheckedChange = { blockYt = it })
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = { LockStore.startFocus(minutes, blockYt); toast(ctx, "Focus शुरू — $minutes मिनट"); onChanged() },
+                        modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(16.dp),
+                    ) { Text("▶  Focus शुरू करें", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+                } else {
+                    Text("Phone रख दीजिए। Timer पूरा होने पर ये session गिना जाएगा।", textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(onClick = { LockStore.stopFocus(); onChanged() }, shape = RoundedCornerShape(14.dp)) {
+                        Text("छोड़ दें (गिना नहीं जाएगा)")
+                    }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            StatCard(Modifier.weight(1f), "${state.todayFocusMin}", "आज मिनट")
+            StatCard(Modifier.weight(1f), "🔥 ${state.focusStreak}", "दिन streak")
+            StatCard(Modifier.weight(1f), "${state.totalFocusMin / 60}", "कुल घंटे")
+        }
+        Text(
+            "रोज़ कम से कम एक session पूरा करें तो streak बढ़ती है।",
+            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+        )
     }
 }

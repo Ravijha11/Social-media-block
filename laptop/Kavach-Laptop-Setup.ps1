@@ -2,7 +2,7 @@
   Kavach Laptop Lock (Windows 10 / 11)
   ------------------------------------
   - Chrome + Edge: social media / Telegram / adult websites block, SafeSearch ON, Incognito/InPrivate OFF
-  - Poore laptop ka DNS -> CleanBrowsing Adult Filter (adult sites har browser me band)
+  - Poore laptop ka DNS -> CleanBrowsing Family Filter (adult + proxy/VPN sites har browser me band)
   - Telegram Desktop, Discord, Firefox, Brave, Opera, Tor... chalenge hi nahi
   - Hosts file me bhi domains block
   - $Days din baad apne-aap unlock (SYSTEM scheduled task); beech me har ghante dobara lagu
@@ -32,7 +32,10 @@ $Domains = @(
   "tinder.com","bumble.com","hinge.co","aisle.co","trulymadly.com","okcupid.com","bigo.tv","tango.me",
   "azarlive.com","ome.tv","omegle.com","chatroulette.com",
   "pornhub.com","xvideos.com","xnxx.com","xhamster.com","onlyfans.com","stripchat.com","chaturbate.com",
-  "redtube.com","youporn.com","spankbang.com","eporner.com","ullu.app"
+  "redtube.com","youporn.com","spankbang.com","eporner.com","ullu.app",
+  "character.ai","janitorai.com","replika.com","chai.ml","talkie-ai.com","crushon.ai","spicychat.ai","candy.ai",
+  "dreamgf.ai","nomi.ai","kindroid.ai","joyland.ai","sakura.fm","polybuzz.ai","girlfriendgpt.com","muah.ai",
+  "torproject.org","psiphon.ca","hide.me","hidester.com","croxyproxy.com","proxysite.com","kproxy.com","vpnbook.com"
 )
 $UrlBlock = $Domains + @("youtube.com/shorts","m.youtube.com/shorts")
 
@@ -40,12 +43,15 @@ $BlockedExe = @(
   "Telegram.exe","Telegram Desktop.exe","Unigram.exe","AyuGram.exe","64Gram.exe","Kotatogram.exe","Materialgram.exe",
   "Discord.exe","DiscordPTB.exe","DiscordCanary.exe",
   "firefox.exe","brave.exe","opera.exe","opera_gx.exe","vivaldi.exe","tor.exe","waterfox.exe","librewolf.exe",
-  "yandex.exe","ucbrowser.exe","Snapchat.exe"
+  "yandex.exe","ucbrowser.exe","Snapchat.exe",
+  "ProtonVPN.exe","NordVPN.exe","ExpressVPN.exe","Windscribe.exe","psiphon3.exe","TunnelBear.exe",
+  "hotspotshield.exe","Hide.me.exe","Cloudflare WARP.exe","SurfsharkVPN.exe","Surfshark.exe","CyberGhost.exe"
 )
 
-$Dns4 = @("185.228.168.10","185.228.169.11")
-$Dns6 = @("2a0d:2a00:1::1","2a0d:2a00:2::1")
-$DohTemplate = "https://doh.cleanbrowsing.org/doh/adult-filter/"
+# CleanBrowsing Family Filter: adult + proxy/VPN sites block, Google/Bing/YouTube SafeSearch
+$Dns4 = @("185.228.168.168","185.228.169.168")
+$Dns6 = @("2a0d:2a00:1::","2a0d:2a00:2::")
+$DohTemplate = "https://doh.cleanbrowsing.org/doh/family-filter/"
 $HostsFile = "$env:SystemRoot\System32\drivers\etc\hosts"
 $IFEO = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options"
 
@@ -115,7 +121,7 @@ function Apply-Lock {
   ipconfig /flushdns | Out-Null
   Write-Ok "Hosts updated"
 
-  Write-Step "Family DNS (CleanBrowsing Adult Filter)"
+  Write-Step "Family DNS (CleanBrowsing Family Filter)"
   Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object Status -eq "Up" | ForEach-Object {
     Set-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ServerAddresses ($Dns4 + $Dns6) -ErrorAction SilentlyContinue
     Write-Ok "DNS set: $($_.Name)"
