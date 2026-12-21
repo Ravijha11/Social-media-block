@@ -180,9 +180,9 @@ private fun IdleHome(
     var goal by remember { mutableStateOf(state.goal) }
     val icons by produceState(emptyMap<Category, List<ImageBitmap>>()) { value = withContext(Dispatchers.IO) { loadCategoryIcons(ctx) } }
 
-    Box(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 6.dp), contentAlignment = Alignment.Center) {
-        HeroRing(0f, 250.dp) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Box(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp), contentAlignment = Alignment.Center) {
+        ShieldMeter(0f, 270.dp) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(top = 6.dp)) {
                 if (custom) {
                     BasicTextField(
                         value = if (days == 0L) "" else days.toString(),
@@ -192,7 +192,7 @@ private fun IdleHome(
                         cursorBrush = SolidColor(K.Accent), singleLine = true,
                         modifier = Modifier.width(150.dp),
                     )
-                } else SerifNumber("$days", 64)
+                } else SerifNumber("$days", 66)
                 Text("day lock", color = K.Muted, fontSize = 15.sp, fontFamily = Inter)
                 Spacer(Modifier.height(4.dp))
                 Text("ends ${if (days > 0) endDate(days * DAY) else "—"}", color = K.Faint, fontSize = 12.5.sp, fontFamily = Inter)
@@ -281,15 +281,24 @@ private fun ActiveHome(state: UiState, onGoList: () -> Unit, onSos: () -> Unit, 
     val done = if (state.totalMs > 0) 1f - state.remainingMs.toFloat() / state.totalMs else 0f
     val quote = remember { QUOTES.random() }
 
-    Box(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 6.dp), contentAlignment = Alignment.Center) {
-        HeroRing(done, 250.dp) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                SerifNumber("$days", 72)
-                Text("days left", color = K.Muted, fontSize = 15.sp, fontFamily = Inter)
+    Box(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp), contentAlignment = Alignment.Center) {
+        ShieldMeter(done, 280.dp) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(top = 6.dp)) {
+                SerifNumber("${countUp(days)}", 76)
+                Text("days left", color = K.Text.copy(alpha = 0.8f), fontSize = 15.sp, fontFamily = Inter)
                 Spacer(Modifier.height(4.dp))
-                Text("${hours}h ${mins}m", color = K.Faint, fontSize = 12.5.sp, fontFamily = Inter)
+                Text("${hours}h ${mins}m", color = K.Text.copy(alpha = 0.55f), fontSize = 12.5.sp, fontFamily = Inter)
             }
         }
+    }
+
+    KCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("This week", color = K.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium, fontFamily = Inter, modifier = Modifier.weight(1f))
+            Text("${state.strongDays} days strong", color = K.Accent, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = Inter)
+        }
+        Spacer(Modifier.height(16.dp))
+        WeekStrip(state.strongDays)
     }
 
     KCard {
@@ -304,9 +313,9 @@ private fun ActiveHome(state: UiState, onGoList: () -> Unit, onSos: () -> Unit, 
     }
 
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        StatTile("${state.strongDays}", "Days strong", Modifier.weight(1f), K.Accent)
-        StatTile("${state.todayBlocks}", "Today", Modifier.weight(1f))
-        StatTile("${state.count}", "All time", Modifier.weight(1f))
+        StatTile("${countUp(state.strongDays)}", "Days strong", Modifier.weight(1f), K.Accent)
+        StatTile("${countUp(state.todayBlocks.toLong())}", "Today", Modifier.weight(1f))
+        StatTile("${countUp(state.count.toLong())}", "All time", Modifier.weight(1f))
     }
 
     KCard {

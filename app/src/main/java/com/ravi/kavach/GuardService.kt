@@ -93,10 +93,11 @@ class GuardService : AccessibilityService() {
             Thread { Policy.enforce(applicationContext) }.start()
         }
 
-        // 1) Blocked app
+        // 1) Blocked app — बाहर भेजो और (नया install हो तो) हटा दो
         if (Rules.isBlockedPackage(this, pkg)) {
             if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || throttleOk()) {
-                goHomeAndShow("${appLabel(pkg)} is blocked")
+                goHomeAndShow("${appLabel(pkg)} is blocked", pkg)
+                Thread { Policy.onPackageAdded(applicationContext, pkg) }.start()
             }
             return
         }
@@ -152,23 +153,37 @@ class GuardService : AccessibilityService() {
         }
     }
 
+    private val installWords = setOf("install", "update", "open", "get", "इंस्टॉल करें", "इंस्टॉल", "अपडेट करें", "खोलें")
+
+    /**
+     * Play Store: हर Install/Open बटन के आस-पास (उसी card/row में) app का नाम देखो।
+     * Phone, tablet (दो-pane layout) और search results — सब में काम करता है।
+     */
     private fun checkPlayStore() {
         val root = rootInActiveWindow ?: return
-        // search box
         if (checkEditableTexts(root) { Rules.playStoreSearchBlocked(it) }) return
-        // app का page: blocked नाम + Install/Update/Open बटन
-        val texts = ArrayList<String>()
-        collectTexts(root, texts, 0)
-        val hasInstallButton = texts.any {
-            val t = it.trim().lowercase()
-            t == "install" || t == "update" || t == "open" || t == "इंस्टॉल करें" || t == "अपडेट करें" || t == "खोलें"
-        }
-        if (hasInstallButton && texts.take(25).any { Rules.playStoreTitleBlocked(it) }) {
-            if (throttleOk()) {
-                performGlobalAction(GLOBAL_ACTION_BACK)
-                showBlocked("This app can't be installed")
+        val buttons = ArrayList<AccessibilityNodeInfo>()
+        collectInstallButtons(root, buttons, 0)
+        for (b in buttons) {
+            var container: AccessibilityNodeInfo? = b
+            repeat(4) { container = container?.parent ?: container }
+            val texts = ArrayList<String>()
+            container?.let { collectTexts(it, texts, 0, limit = 80) }
+            if (texts.any { Rules.playStoreTitleBlocked(it) }) {
+                if (throttleOk()) {
+                    performGlobalAction(GLOBAL_ACTION_BACK)
+                    showBlocked("This app can't be installed")
+                }
+                return
             }
         }
+    }
+
+    private fun collectInstallButtons(node: AccessibilityNodeInfo, out: MutableList<AccessibilityNodeInfo>, depth: Int) {
+        if (depth > 35 || out.size > 40) return
+        val t = (node.text ?: node.contentDescription)?.toString()?.trim()?.lowercase()
+        if (t != null && (t in installWords || t.startsWith("install "))) out.add(node)
+        for (i in 0 until node.childCount) node.getChild(i)?.let { collectInstallButtons(it, out, depth + 1) }
     }
 
     private fun checkSettings() {
@@ -210,10 +225,11 @@ class GuardService : AccessibilityService() {
         for (i in 0 until node.childCount) node.getChild(i)?.let { collectEditables(it, out, depth + 1) }
     }
 
-    private fun collectTexts(node: AccessibilityNodeInfo, out: MutableList<String>, depth: Int) {
-        if (depth > 30 || out.size > 300) return
+    private fun collectTexts(node: AccessibilityNodeInfo, out: MutableList<String>, depth: Int, limit: Int = 300) {
+        if (depth > 30 || out.size > limit) return
         node.text?.toString()?.let { if (it.isNotBlank()) out.add(it) }
-        for (i in 0 until node.childCount) node.getChild(i)?.let { collectTexts(it, out, depth + 1) }
+        node.contentDescription?.toString()?.let { if (it.isNotBlank() && it.length < 60) out.add(it) }
+        for (i in 0 until node.childCount) node.getChild(i)?.let { collectTexts(it, out, depth + 1, limit) }
     }
 
     private fun clearText(node: AccessibilityNodeInfo) {
@@ -236,17 +252,18 @@ class GuardService : AccessibilityService() {
         packageManager.getApplicationInfo(pkg, 0).loadLabel(packageManager).toString()
     } catch (_: Exception) { "This app" }
 
-    private fun goHomeAndShow(reason: String) {
+    private fun goHomeAndShow(reason: String, pkg: String? = null) {
         lastActionAt = SystemClock.elapsedRealtime()
         performGlobalAction(GLOBAL_ACTION_HOME)
-        showBlocked(reason)
+        showBlocked(reason, pkg)
     }
 
-    private fun showBlocked(reason: String) {
+    private fun showBlocked(reason: String, pkg: String? = null) {
         LockStore.incrementBlockCount()
         val intent = Intent(this, BlockedActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             putExtra(BlockedActivity.EXTRA_REASON, reason)
+            if (pkg != null) putExtra(BlockedActivity.EXTRA_PKG, pkg)
         }
         try { startActivity(intent) } catch (_: Exception) {}
     }

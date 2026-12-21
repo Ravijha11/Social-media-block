@@ -45,6 +45,7 @@ object LockStore {
     private const val K_FOCUS_LEN = "focus_len"
     private const val K_FOCUS_YT = "focus_yt"
     private const val K_SOS = "sos_count"
+    private const val K_STARTED_WALL = "started_wall"
 
     private lateinit var prefs: SharedPreferences
     private lateinit var appContext: Context
@@ -109,11 +110,15 @@ object LockStore {
 
     fun totalMs(): Long = prefs.getLong(K_TOTAL, 0L)
 
+    /** Lock कब शुरू हुआ (wall clock) — उसके बाद install हुए blocked apps हटा दिए जाते हैं */
+    fun startedAt(): Long = prefs.getLong(K_STARTED_WALL, 0L)
+
     @Synchronized
     fun start(days: Long): Boolean {
         if (isActive() || days <= 0L) return false
         val ms = days * DAY_MS
-        prefs.edit().putString(K_STATE, "active").putLong(K_TOTAL, ms).apply()
+        prefs.edit().putString(K_STATE, "active").putLong(K_TOTAL, ms)
+            .putLong(K_STARTED_WALL, System.currentTimeMillis()).apply()
         saveTimer(ms, SystemClock.elapsedRealtime(), System.currentTimeMillis(), bootCount())
         cachedAt = 0L
         return true

@@ -45,6 +45,9 @@ object Updater {
             return "Download नहीं हुआ: ${e.message}"
         }
 
+        // Lock के दौरान "unknown sources" बंद रहता है — Kavach के अपने update के लिए कुछ पल को खोलो।
+        // (अगला enforce इसे फिर से लगा देता है)
+        Policy.allowSelfUpdate(ctx)
         return try {
             val installer = ctx.packageManager.packageInstaller
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)

@@ -1,6 +1,7 @@
 package com.ravi.kavach
 
 import com.github.takahirom.roborazzi.captureRoboImage
+import androidx.compose.ui.graphics.asImageBitmap
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,7 +26,7 @@ class ScreenshotTest {
         todayFocusMin = 150, focusStreak = 12, totalFocusMin = 6240,
     )
 
-    @Before fun init() { LockStore.init(RuntimeEnvironment.getApplication()) }
+    @Before fun init() { LockStore.init(RuntimeEnvironment.getApplication()); Motion.enabled = false }
 
     private fun shot(name: String, state: UiState, tab: Tab) =
         captureRoboImage("build/shots/$name.png") { KavachTheme { AppScaffold(state, tab, {}, {}) } }
@@ -40,6 +41,12 @@ class ScreenshotTest {
 
     @Test fun blocked() = captureRoboImage("build/shots/8_blocked.png") {
         KavachTheme { BlockedContent("Instagram is blocked", 142, true, "Crack SBI PO 2027", 7) {} }
+    }
+
+    @Test fun blockedApp() = captureRoboImage("build/shots/8b_blocked_app.png") {
+        val bmp = android.graphics.Bitmap.createBitmap(160, 160, android.graphics.Bitmap.Config.ARGB_8888)
+        android.graphics.Canvas(bmp).drawColor(android.graphics.Color.rgb(225, 48, 108))
+        KavachTheme { BlockedContent("Instagram is blocked", 142, true, "Crack SBI PO 2027", 7, icon = bmp.asImageBitmap()) {} }
     }
 
     @Test fun sos() = captureRoboImage("build/shots/9_sos.png") {

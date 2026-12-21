@@ -78,7 +78,19 @@ object Policy {
         applyRestrictions(ctx)
         applyChromePolicy(ctx)
         applyPrivateDns(ctx)
-        hideInstalledBlocked(ctx)
+        scanInstalled(ctx)
+        grantNotifications(ctx)
+        ProtectionService.start(ctx)
+    }
+
+    private fun grantNotifications(ctx: Context) {
+        if (Build.VERSION.SDK_INT < 33) return
+        try {
+            dpm(ctx).setPermissionGrantState(
+                admin(ctx), ctx.packageName, android.Manifest.permission.POST_NOTIFICATIONS,
+                DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED,
+            )
+        } catch (_: Exception) {}
     }
 
     fun startLock(ctx: Context, days: Long): Boolean {
@@ -121,31 +133,40 @@ object Policy {
         } catch (e: Exception) { Log.w(TAG, "dns: $e") }
     }
 
-    /** पहले से installed blocked apps को छुपा दो (data बचा रहता है, lock के बाद वापस)। */
+    /**
+     * Phone के सारे apps जाँचो:
+     * - Lock से पहले के blocked apps → छुपा दो (data बचा रहता है, lock के बाद वापस)
+     * - Lock के दौरान install हुए blocked apps → छुपाओ और पूरी तरह uninstall
+     */
     @Suppress("DEPRECATION")
-    private fun hideInstalledBlocked(ctx: Context) {
+    fun scanInstalled(ctx: Context) {
+        if (!isDeviceOwner(ctx) || !LockStore.isActive()) return
         val d = dpm(ctx); val a = admin(ctx)
         val pm = ctx.packageManager
         val installed = try { pm.getInstalledPackages(0) } catch (_: Exception) { emptyList() }
+        val started = LockStore.startedAt()
+        val hidden = LockStore.hiddenApps()
         for (p in installed) {
             val pkg = p.packageName
-            if (Rules.isBlockedPackage(ctx, pkg)) {
-                try {
-                    if (d.setApplicationHidden(a, pkg, true)) LockStore.addHidden(pkg)
-                } catch (_: Exception) {}
-            }
+            if (!Rules.isBlockedPackage(ctx, pkg)) continue
+            val newInstall = started > 0 && p.firstInstallTime > started && pkg !in hidden
+            try { d.setApplicationHidden(a, pkg, true) } catch (_: Exception) {}
+            if (newInstall) uninstallSilently(ctx, pkg) else LockStore.addHidden(pkg)
         }
     }
 
-    /** Lock के दौरान नया app install हुआ: blocked है तो तुरंत छुपाओ और हटा दो। */
+    /** नया app install हुआ (या blocked app खुला): blocked है तो छुपाओ; lock के बाद install हुआ हो तो हटा भी दो। */
+    @Suppress("DEPRECATION")
     fun onPackageAdded(ctx: Context, pkg: String) {
         LockStore.init(ctx)
         Rules.invalidateCaches(pkg)
         if (!LockStore.isActive() || !Rules.isBlockedPackage(ctx, pkg)) return
         if (!isDeviceOwner(ctx)) return
         try { dpm(ctx).setApplicationHidden(admin(ctx), pkg, true) } catch (_: Exception) {}
-        if (pkg in LockStore.hiddenApps()) return // पुराना app था (update हुआ) — बस छुपा रहने दो
-        uninstallSilently(ctx, pkg)
+        if (pkg in LockStore.hiddenApps()) return // पुराना app था — बस छुपा रहने दो
+        val installedAt = try { ctx.packageManager.getPackageInfo(pkg, 0).firstInstallTime } catch (_: Exception) { Long.MAX_VALUE }
+        val started = LockStore.startedAt()
+        if (started > 0 && installedAt > started) uninstallSilently(ctx, pkg) else LockStore.addHidden(pkg)
     }
 
     fun uninstallSilently(ctx: Context, pkg: String) {
@@ -180,6 +201,16 @@ object Policy {
             try { d.clearUserRestriction(a, MARKER) } catch (_: Exception) {}
         }
         LockStore.markIdle()
+    }
+
+    fun allowSelfUpdate(ctx: Context) {
+        if (!isDeviceOwner(ctx)) return
+        val d = dpm(ctx); val a = admin(ctx)
+        val rs = buildList {
+            add(UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES)
+            if (Build.VERSION.SDK_INT >= 29) add(UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY)
+        }
+        for (r in rs) try { d.clearUserRestriction(a, r) } catch (_: Exception) {}
     }
 
     /** Lock खत्म होने के बाद ही Device Owner हटाया जा सकता है। */

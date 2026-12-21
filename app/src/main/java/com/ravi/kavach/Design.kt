@@ -2,7 +2,13 @@
 
 package com.ravi.kavach
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -15,10 +21,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,6 +37,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -108,7 +125,16 @@ fun KavachTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = KColors, typography = KTypography, content = content)
 }
 
-/** ऊपर हल्की रोशनी वाला background */
+/** बहुत हल्का "grain" — screen को flat digital की जगह कागज़ जैसा एहसास देता है */
+private val grainBrush: ShaderBrush by lazy {
+    val n = 160
+    val rnd = java.util.Random(7)
+    val px = IntArray(n * n) { val a = rnd.nextInt(14); (a shl 24) or 0xFFFFFF }
+    val bmp = android.graphics.Bitmap.createBitmap(px, n, n, android.graphics.Bitmap.Config.ARGB_8888)
+    ShaderBrush(ImageShader(bmp.asImageBitmap(), TileMode.Repeated, TileMode.Repeated))
+}
+
+/** ऊपर हल्की रोशनी + grain वाला background */
 fun Modifier.glow(color: Color = K.Accent, strength: Float = 0.16f): Modifier = drawBehind {
     drawRect(K.Bg)
     drawRect(
@@ -118,6 +144,76 @@ fun Modifier.glow(color: Color = K.Accent, strength: Float = 0.16f): Modifier = 
             radius = size.width * 0.95f,
         ),
     )
+    drawRect(grainBrush)
+}
+
+/** Screenshot tests में लगातार चलने वाले animations बंद रखने के लिए */
+object Motion { @Volatile var enabled = true }
+
+/** Kavach का shield आकार */
+fun shieldPath(w: Float, h: Float): Path = Path().apply {
+    moveTo(w * 0.5f, 0f)
+    cubicTo(w * 0.62f, h * 0.06f, w * 0.80f, h * 0.11f, w, h * 0.13f)
+    lineTo(w, h * 0.46f)
+    cubicTo(w, h * 0.74f, w * 0.76f, h * 0.91f, w * 0.5f, h)
+    cubicTo(w * 0.24f, h * 0.91f, 0f, h * 0.74f, 0f, h * 0.46f)
+    lineTo(0f, h * 0.13f)
+    cubicTo(w * 0.20f, h * 0.11f, w * 0.38f, h * 0.06f, w * 0.5f, 0f)
+    close()
+}
+
+/**
+ * Hero: shield जो दिनों के साथ नीचे से भरता जाता है (हल्की लहर के साथ)।
+ * progress = कितना lock पूरा हुआ (0..1)
+ */
+@Composable
+fun ShieldMeter(progress: Float, height: Dp, content: @Composable () -> Unit) {
+    val p by animateFloatAsState(progress.coerceIn(0f, 1f), tween(1400, easing = FastOutSlowInEasing), label = "shield")
+    val phase = if (Motion.enabled) {
+        val v by rememberInfiniteTransition(label = "wave").animateFloat(
+            0f, (2 * Math.PI).toFloat(), infiniteRepeatable(tween(3200, easing = LinearEasing)), label = "phase",
+        )
+        v
+    } else 1.2f
+    Box(Modifier.width(height * 0.84f).height(height), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.matchParentSize()) {
+            val w = size.width; val h = size.height
+            val shield = shieldPath(w, h)
+            drawCircle(
+                Brush.radialGradient(listOf(K.Accent.copy(alpha = 0.18f), Color.Transparent)),
+                radius = w * 0.85f, center = Offset(w / 2, h * 0.55f),
+            )
+            drawPath(shield, Brush.verticalGradient(listOf(Color(0xFF1E221C), Color(0xFF141613))))
+            if (p > 0f) {
+                clipPath(shield) {
+                    val level = h * (1f - p)
+                    val amp = 5.dp.toPx()
+                    val wave = Path().apply {
+                        moveTo(0f, h)
+                        lineTo(0f, level)
+                        var x = 0f
+                        while (x <= w) {
+                            lineTo(x, level + kotlin.math.sin(phase + x / w * 2f * Math.PI.toFloat()) * amp)
+                            x += w / 40f
+                        }
+                        lineTo(w, h)
+                        close()
+                    }
+                    drawPath(wave, Brush.verticalGradient(listOf(Color(0xFF7BC84F), Color(0xFF3E7D22)), startY = level, endY = h))
+                }
+            }
+            drawPath(shield, Brush.verticalGradient(listOf(K.Accent.copy(alpha = 0.75f), K.Accent.copy(alpha = 0.25f))), style = Stroke(2.dp.toPx()))
+        }
+        content()
+    }
+}
+
+/** Number जो 0 से गिनकर ऊपर जाता है */
+@Composable
+fun countUp(target: Long): Long {
+    val a = remember { Animatable(0f) }
+    LaunchedEffect(target) { a.animateTo(target.toFloat(), tween(1100, easing = FastOutSlowInEasing)) }
+    return a.value.toLong()
 }
 
 // ================================================================ text
@@ -289,10 +385,11 @@ fun StatusStrip(text: String, color: Color, locked: Boolean = false) {
 /** सफ़ेद pill बटन जिसके दाईं ओर हरा गोल arrow — main action */
 @Composable
 fun PillCta(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    val haptic = LocalHapticFeedback.current
     Row(
         modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(50))
             .background(if (enabled) K.Paper else K.Surface2)
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(enabled = enabled) { haptic.performHapticFeedback(HapticFeedbackType.LongPress); onClick() }
             .padding(start = 26.dp, end = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -434,3 +531,34 @@ val QUOTES = listOf(
     "Nobody remembers the reels they watched. Everyone remembers the day they got selected.",
     "आज की मेहनत, कल का appointment letter।",
 )
+
+
+/** पिछले 7 दिन: हर दिन जो lock में बीता, एक भरा हुआ घेरा */
+@Composable
+fun WeekStrip(strongDays: Long) {
+    val fmt = java.text.SimpleDateFormat("EEE", java.util.Locale.ENGLISH)
+    val day = 24L * 60 * 60 * 1000
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        for (i in 0..6) {
+            val ago = 6 - i
+            val filled = ago <= strongDays
+            val today = ago == 0
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    Modifier.size(34.dp).clip(CircleShape)
+                        .background(if (filled) K.Accent.copy(alpha = if (today) 1f else 0.85f) else K.Surface2)
+                        .then(if (today) Modifier.border(2.dp, K.Paper.copy(alpha = 0.8f), CircleShape) else Modifier),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (filled) Icon(androidx.compose.material.icons.Icons.Rounded.Check, null, tint = K.OnAccent, modifier = Modifier.size(17.dp))
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    fmt.format(java.util.Date(System.currentTimeMillis() - ago * day)),
+                    color = if (today) K.Text else K.Faint, fontSize = 12.sp, fontFamily = Inter,
+                    fontWeight = if (today) FontWeight.SemiBold else FontWeight.Normal,
+                )
+            }
+        }
+    }
+}

@@ -4,7 +4,7 @@
 <img src="docs/screens/3_home_active.png" width="200"/>
 <img src="docs/screens/6_blocklist.png" width="200"/>
 <img src="docs/screens/5_focus_running.png" width="200"/>
-<img src="docs/screens/8_blocked.png" width="200"/>
+<img src="docs/screens/8b_blocked_app.png" width="200"/>
 </p>
 
 Banking exam की तैयारी के लिए एक ऐसा lock जो **चुने हुए दिनों (जैसे 200 दिन) तक किसी भी तरह नहीं हटता**।

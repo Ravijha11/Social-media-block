@@ -5,3 +5,4 @@
 -keep class com.ravi.kavach.WatchdogJob { *; }
 -keep class com.ravi.kavach.BootReceiver { *; }
 -keep class com.ravi.kavach.InstallResultReceiver { *; }
+-keep class com.ravi.kavach.ProtectionService { *; }
