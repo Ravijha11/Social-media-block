@@ -16,7 +16,7 @@ import java.net.URL
  */
 object Updater {
     const val EXTRA_IS_UPDATE = "kavach_is_update"
-    const val APK_URL = "https://github.com/Ravijha11/Social-media-block/releases/latest/download/Kavach.apk"
+    const val APK_URL = "https://raw.githubusercontent.com/Ravijha11/Social-media-block/main/releases/Kavach.apk"
 
     /** background thread से call करें। नतीजा message के रूप में लौटाता है। */
     fun downloadAndInstall(ctx: Context): String {
@@ -37,7 +37,7 @@ object Updater {
                     redirects++
                     continue
                 }
-                if (code != 200) return "Download नहीं हुआ (HTTP $code)। Repo public है और Release बना है?"
+                if (code != 200) return "Download नहीं हुआ (HTTP $code)। Repo public है और releases/Kavach.apk मौजूद है?"
                 break
             }
             conn.inputStream.use { input -> file.outputStream().use { input.copyTo(it) } }

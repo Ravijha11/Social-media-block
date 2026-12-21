@@ -65,7 +65,7 @@ Lock के दौरान ये सब **बंद** रहता है:
 4. **सारे accounts हटाएँ:** Settings › Accounts & sync / Users & accounts › Google, Mi account / OnePlus account, WhatsApp वगैरह सब remove करें।
 
 ### Step 3 — Kavach install + Device Owner
-1. इस repo के **Releases** से `Kavach.apk` download करें (phone पर या laptop पर)।
+1. `Kavach.apk` download करें: https://github.com/Ravijha11/Social-media-block/raw/main/releases/Kavach.apk
 2. Phone को USB से laptop से जोड़ें, phone पर "Allow USB debugging" → Allow।
 3. Laptop के cmd में:
    ```
@@ -97,7 +97,7 @@ Lock के दौरान ये सब **बंद** रहता है:
 
 ## 💻 Laptop (Windows 10/11)
 
-1. Releases से `Kavach-Laptop-Setup.ps1` और `Run-Kavach-Setup.bat` एक ही folder में download करें।
+1. इस repo के `laptop` folder से `Kavach-Laptop-Setup.ps1` और `Run-Kavach-Setup.bat` एक ही folder में download करें (या पूरा repo ZIP: Code › Download ZIP)।
 2. `Run-Kavach-Setup.bat` पर double-click › "Yes" (Admin)।
 3. `I AM READY` लिखें।
 
@@ -109,8 +109,10 @@ Lock के दौरान ये सब **बंद** रहता है:
 ---
 
 ## 🔄 Update
-Lock के दौरान APK file से install बंद रहता है। इसलिए: code GitHub पर push → GitHub Actions नया `Kavach.apk` Release बनाता है → app में **Setup › Update देखें**।
-(इसके लिए repo **public** होना चाहिए, या Release download हो सके।)
+Lock के दौरान APK file से install बंद रहता है। इसलिए: नया signed APK repo में `releases/Kavach.apk` पर push करें (versionCode बड़ा होना चाहिए) → app में **Setup › Update देखें**।
+App वहीं से (`raw.githubusercontent.com/.../main/releases/Kavach.apk`) download करके install कर लेता है। इसके लिए repo **public** रहना चाहिए।
+
+सबसे ताज़ा APK हमेशा: https://github.com/Ravijha11/Social-media-block/raw/main/releases/Kavach.apk
 
 ## 🔐 Signing key
 APK हमेशा एक ही key से sign होना चाहिए (GitHub Secrets: `KAVACH_KEYSTORE_B64`, `KAVACH_STORE_PASS`)। Key बदली तो Device Owner वाला app update नहीं होगा।
