@@ -8,3 +8,4 @@ keystore/
 keystore-private/
 *.jks
 *.keystore
+.kotlin/

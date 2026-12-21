@@ -80,7 +80,7 @@ class GuardService : AccessibilityService() {
         if (pkg == Rules.YOUTUBE && event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             LockStore.focusBlocksYoutube()
         ) {
-            goHomeAndShow("Focus चल रहा है — YouTube बाद में")
+            goHomeAndShow("YouTube is paused while you focus")
             return
         }
 
@@ -96,7 +96,7 @@ class GuardService : AccessibilityService() {
         // 1) Blocked app
         if (Rules.isBlockedPackage(this, pkg)) {
             if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || throttleOk()) {
-                goHomeAndShow("${appLabel(pkg)} block है")
+                goHomeAndShow("${appLabel(pkg)} is blocked")
             }
             return
         }
@@ -107,7 +107,7 @@ class GuardService : AccessibilityService() {
             val bad = if (pkg == Rules.PLAY_STORE) Rules.playStoreSearchBlocked(typed) else Rules.isAdultText(typed)
             if (bad || (pkg == Rules.CHROME && Rules.findBlockedDomain(typed) != null)) {
                 event.source?.let { clearText(it) }
-                if (throttleOk()) showBlocked(if (pkg == Rules.PLAY_STORE) "ये app lock में है" else "ये search block है")
+                if (throttleOk()) showBlocked(if (pkg == Rules.PLAY_STORE) "This app is locked" else "That search is blocked")
             }
             return
         }
@@ -133,7 +133,7 @@ class GuardService : AccessibilityService() {
                 if (!throttleOk()) return
                 if (bar.isFocused) clearText(bar)
                 performGlobalAction(GLOBAL_ACTION_BACK)
-                showBlocked(if (domain != null) "$domain block है" else "ये website / search block है")
+                showBlocked(if (domain != null) "$domain is blocked" else "That page is blocked")
                 return
             }
         }
@@ -166,7 +166,7 @@ class GuardService : AccessibilityService() {
         if (hasInstallButton && texts.take(25).any { Rules.playStoreTitleBlocked(it) }) {
             if (throttleOk()) {
                 performGlobalAction(GLOBAL_ACTION_BACK)
-                showBlocked("ये app lock में है — download नहीं होगा")
+                showBlocked("This app can't be installed")
             }
         }
     }
@@ -178,7 +178,7 @@ class GuardService : AccessibilityService() {
             if (throttleOk()) {
                 performGlobalAction(GLOBAL_ACTION_BACK)
                 performGlobalAction(GLOBAL_ACTION_HOME)
-                showBlocked("Lock के दौरान Kavach की settings नहीं खुलेंगी")
+                showBlocked("Kavach settings are locked")
             }
         }
     }
@@ -194,7 +194,7 @@ class GuardService : AccessibilityService() {
                 clearText(n)
                 if (throttleOk()) {
                     performGlobalAction(GLOBAL_ACTION_BACK)
-                    showBlocked("ये search block है")
+                    showBlocked("That search is blocked")
                 }
                 return true
             }
@@ -234,7 +234,7 @@ class GuardService : AccessibilityService() {
 
     private fun appLabel(pkg: String): String = try {
         packageManager.getApplicationInfo(pkg, 0).loadLabel(packageManager).toString()
-    } catch (_: Exception) { "ये app" }
+    } catch (_: Exception) { "This app" }
 
     private fun goHomeAndShow(reason: String) {
         lastActionAt = SystemClock.elapsedRealtime()
