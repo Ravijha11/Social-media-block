@@ -18,11 +18,18 @@ object Updater {
     const val EXTRA_IS_UPDATE = "kavach_is_update"
     const val APK_URL = "https://raw.githubusercontent.com/Ravijha11/Social-media-block/main/releases/Kavach.apk"
 
-    /** background thread से call करें। नतीजा message के रूप में लौटाता है। */
-    fun downloadAndInstall(ctx: Context): String {
-        val file = File(ctx.cacheDir, "kavach-update.apk")
+    /** Jio वगैरह raw.githubusercontent.com रोकते हैं — इसलिए कई रास्ते */
+    private val MIRRORS = listOf(
+        APK_URL,
+        "https://cdn.jsdelivr.net/gh/Ravijha11/Social-media-block@main/releases/Kavach.apk",
+        "https://fastly.jsdelivr.net/gh/Ravijha11/Social-media-block@main/releases/Kavach.apk",
+        "https://gcore.jsdelivr.net/gh/Ravijha11/Social-media-block@main/releases/Kavach.apk",
+        "https://github.com/Ravijha11/Social-media-block/raw/refs/heads/main/releases/Kavach.apk",
+    )
+
+    private fun fetch(src: String, file: File): String? {
         try {
-            var url = URL(APK_URL)
+            var url = URL(src)
             var conn: HttpURLConnection
             var redirects = 0
             while (true) {
@@ -30,6 +37,7 @@ object Updater {
                 conn.instanceFollowRedirects = false
                 conn.connectTimeout = 15_000
                 conn.readTimeout = 60_000
+                conn.setRequestProperty("Cache-Control", "no-cache")
                 val code = conn.responseCode
                 if (code in 300..399 && redirects < 5) {
                     url = URL(url, conn.getHeaderField("Location"))
@@ -37,12 +45,40 @@ object Updater {
                     redirects++
                     continue
                 }
-                if (code != 200) return "Download नहीं हुआ (HTTP $code)। Repo public है और releases/Kavach.apk मौजूद है?"
+                if (code != 200) return "HTTP $code"
                 break
             }
             conn.inputStream.use { input -> file.outputStream().use { input.copyTo(it) } }
+            return null
         } catch (e: Exception) {
-            return "Download नहीं हुआ: ${e.message}"
+            return e.message ?: e.javaClass.simpleName
+        }
+    }
+
+    /** background thread से call करें। नतीजा message के रूप में लौटाता है। */
+    fun downloadAndInstall(ctx: Context): String {
+        val file = File(ctx.cacheDir, "kavach-update.apk")
+        val current = try {
+            @Suppress("DEPRECATION")
+            ctx.packageManager.getPackageInfo(ctx.packageName, 0).let { if (Build.VERSION.SDK_INT >= 28) it.longVersionCode else it.versionCode.toLong() }
+        } catch (_: Exception) { 0L }
+        var lastError = "कोई रास्ता नहीं मिला"
+        var found = false
+        var sawSame = false
+        for (src in MIRRORS) {
+            val err = fetch(src, file)
+            if (err != null) { lastError = err; continue }
+            // सही file है? (हमारा package, और नया version)
+            @Suppress("DEPRECATION")
+            val info = ctx.packageManager.getPackageArchiveInfo(file.path, 0)
+            val code = info?.let { if (Build.VERSION.SDK_INT >= 28) it.longVersionCode else it.versionCode.toLong() } ?: -1L
+            if (info?.packageName != ctx.packageName) { lastError = "खराब file"; continue }
+            if (code <= current) { sawSame = true; continue }
+            found = true
+            break
+        }
+        if (!found) {
+            return if (sawSame) "आपके पास पहले से नया version है ✓" else "Download नहीं हुआ: $lastError। Internet / दूसरा network आज़माएँ।"
         }
 
         // Lock के दौरान "unknown sources" बंद रहता है — Kavach के अपने update के लिए कुछ पल को खोलो।
