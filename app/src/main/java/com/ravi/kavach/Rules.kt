@@ -211,6 +211,20 @@ object Rules {
         return false
     }
 
+    /**
+     * कौन सा app "study app" (shield-free) बन सकता है: सिर्फ आम user apps —
+     * कोई browser, Chrome, Google, YouTube, Play Store, system app या blocked app नहीं।
+     */
+    fun canExemptFromShield(ctx: Context, pkg: String): Boolean {
+        if (pkg == ctx.packageName || pkg in NEVER_BLOCK) return false
+        if (pkg in browserPackages(ctx) || isBlockedPackage(ctx, pkg)) return false
+        return try {
+            val ai = ctx.packageManager.getApplicationInfo(pkg, 0)
+            (ai.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0 &&
+                ctx.packageManager.getLaunchIntentForPackage(pkg) != null
+        } catch (_: Exception) { false }
+    }
+
     private val vpnCache = HashMap<String, Boolean>()
 
     /** जो भी app अपनी VPN service रखता है (हर VPN, proxy, DNS changer) — नाम कुछ भी हो। */

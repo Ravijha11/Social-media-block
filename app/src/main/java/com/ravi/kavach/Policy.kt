@@ -134,7 +134,7 @@ object Policy {
         try {
             if (d.getAlwaysOnVpnPackage(a) != ctx.packageName) d.setAlwaysOnVpnPackage(a, ctx.packageName, false)
         } catch (e: Exception) { Log.w(TAG, "always-on vpn: $e") }
-        if (!DnsVpnService.running) {
+        if (!DnsVpnService.running && !DnsVpnService.paused) {
             try {
                 if (android.net.VpnService.prepare(ctx) == null) ctx.startService(Intent(ctx, DnsVpnService::class.java))
             } catch (e: Exception) { Log.w(TAG, "shield start: $e") }

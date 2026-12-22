@@ -33,8 +33,33 @@ class DnsVpnService : VpnService() {
             private set
         @Volatile private var instance: DnsVpnService? = null
 
+        /** Study app सामने है → shield कुछ देर के लिए रुका */
+        @Volatile var paused = false
+            private set
+
         /** Lock ख़त्म → shield बंद */
-        fun shutdown() { instance?.stopTunnel(); instance?.stopSelf() }
+        fun shutdown() { paused = false; instance?.stopTunnel(); instance?.stopSelf() }
+
+        fun pause() {
+            if (paused) return
+            paused = true
+            instance?.stopTunnel()
+            Log.i(TAG, "paused for study app")
+        }
+
+        fun resume() {
+            if (!paused) return
+            paused = false
+            instance?.let { svc -> Thread { svc.startTunnel() }.start() }
+            Log.i(TAG, "resumed")
+        }
+
+        /** Study apps की list बदली → tunnel नई list के साथ */
+        fun reload() {
+            val svc = instance ?: return
+            if (paused) return
+            Thread { svc.stopTunnel(); svc.startTunnel() }.start()
+        }
 
         // CleanBrowsing Family (adult filter भी) → फिर phone का अपना DNS (ताकि internet कभी न टूटे)
         private val FAMILY = listOf("185.228.168.168", "185.228.169.168", "2a0d:2a00:1::", "2a0d:2a00:2::")
@@ -58,7 +83,7 @@ class DnsVpnService : VpnService() {
             stopTunnel(); stopSelf()
             return START_NOT_STICKY
         }
-        Thread { startTunnel() }.start()
+        if (!paused) Thread { startTunnel() }.start()
         return START_STICKY
     }
 
@@ -76,7 +101,7 @@ class DnsVpnService : VpnService() {
 
     @Synchronized
     private fun startTunnel() {
-        if (tun != null) return
+        if (tun != null || paused) return
         try {
             val b = Builder()
                 .setSession("Kavach network shield")
@@ -89,6 +114,10 @@ class DnsVpnService : VpnService() {
             try { b.allowFamily(OsConstants.AF_INET) } catch (_: Exception) {}
             try { b.allowFamily(OsConstants.AF_INET6) } catch (_: Exception) {}
             if (Build.VERSION.SDK_INT >= 29) b.setMetered(false)
+            // Study apps को VPN दिखे ही नहीं
+            for (pkg in LockStore.shieldExempt()) {
+                try { b.addDisallowedApplication(pkg) } catch (_: Exception) {}
+            }
             val fd = b.establish() ?: run { Log.w(TAG, "establish() = null"); return }
             tun = fd
             running = true

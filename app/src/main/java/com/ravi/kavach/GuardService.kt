@@ -44,6 +44,15 @@ class GuardService : AccessibilityService() {
         "com.google.android.youtube:id/shorts_container",
     )
 
+    // ---- network shield ↔ study apps
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val resumeLater = Runnable { DnsVpnService.resume() }
+    private var fgPkg = ""
+    private var fgSince = 0L
+    private var lastScanAt = 0L
+    @Volatile private var launchers: Set<String>? = null
+    private val userAppCache = HashMap<String, Boolean>()
+
     private var lastActionAt = 0L
     private var lastEnforceAt = 0L
 
@@ -92,6 +101,9 @@ class GuardService : AccessibilityService() {
             lastEnforceAt = now
             Thread { Policy.enforce(applicationContext) }.start()
         }
+
+        shieldFollow(event, pkg)
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED && pkg !in guardedSettings) return
 
         // 1) Blocked app — बाहर भेजो और (नया install हो तो) हटा दो
         if (Rules.isBlockedPackage(this, pkg)) {
@@ -266,6 +278,104 @@ class GuardService : AccessibilityService() {
             if (pkg != null) putExtra(BlockedActivity.EXTRA_PKG, pkg)
         }
         try { startActivity(intent) } catch (_: Exception) {}
+    }
+
+    // ------------------------------------------------- shield ↔ study apps
+
+    private fun launcherPackages(): Set<String> = launchers ?: try {
+        packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
+            .map { it.activityInfo.packageName }.toSet().also { launchers = it }
+    } catch (_: Exception) { emptySet() }
+
+    /** असली app (launcher से खुलने वाला), keyboard/system popup नहीं */
+    private fun isUserFacingApp(pkg: String): Boolean = userAppCache.getOrPut(pkg) {
+        try {
+            val imes = getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                .inputMethodList.map { it.packageName }
+            packageManager.getLaunchIntentForPackage(pkg) != null && pkg !in imes
+        } catch (_: Exception) { false }
+    }
+
+    private fun labelOf(pkg: String): String = try {
+        packageManager.getApplicationInfo(pkg, 0).loadLabel(packageManager).toString()
+    } catch (_: Exception) { "" }
+
+    /**
+     * Study app (जो VPN देखकर नहीं चलता) सामने आए → shield रोको।
+     * कोई और app खुले → shield वापस। Home screen पर 45 सेकंड बाद वापस (ताकि app दोबारा खोल सकें)।
+     */
+    private fun shieldFollow(event: AccessibilityEvent, pkg: String) {
+        val now = SystemClock.elapsedRealtime()
+        val exempt = LockStore.shieldExempt()
+        when (event.eventType) {
+            AccessibilityEvent.TYPE_VIEW_CLICKED -> {
+                // Home screen पर study app के icon पर tap — app खुलने से पहले ही shield हटा दो
+                if (exempt.isNotEmpty() && pkg in launcherPackages()) {
+                    val t = ((event.text?.joinToString(" ") ?: "") + " " + (event.contentDescription ?: "")).lowercase().trim()
+                    if (t.isNotEmpty() && exempt.any { val l = labelOf(it).lowercase(); l.isNotEmpty() && t.contains(l) }) {
+                        handler.removeCallbacks(resumeLater)
+                        DnsVpnService.pause()
+                    }
+                }
+            }
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                when {
+                    pkg in exempt -> {
+                        handler.removeCallbacks(resumeLater)
+                        DnsVpnService.pause()
+                        if (pkg != fgPkg) { fgPkg = pkg; fgSince = now }
+                    }
+                    pkg in launcherPackages() -> {
+                        fgPkg = pkg; fgSince = now
+                        if (DnsVpnService.paused) {
+                            handler.removeCallbacks(resumeLater)
+                            handler.postDelayed(resumeLater, 45_000)
+                        }
+                    }
+                    isUserFacingApp(pkg) -> {
+                        if (pkg != fgPkg) { fgPkg = pkg; fgSince = now }
+                        handler.removeCallbacks(resumeLater)
+                        DnsVpnService.resume()
+                    }
+                }
+            }
+        }
+
+        // "VPN detected" वाला message दिखा? → वो app अपने-आप study app बन जाए
+        val scanType = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+            event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+        if (scanType && DnsVpnService.running && pkg == fgPkg && pkg !in exempt &&
+            now - fgSince < 30_000 && now - lastScanAt > 700
+        ) {
+            lastScanAt = now
+            if (looksLikeVpnWarning() && Rules.canExemptFromShield(this, pkg)) {
+                LockStore.addShieldExempt(pkg)
+                DnsVpnService.pause()
+                val name = labelOf(pkg).ifEmpty { "This app" }
+                handler.post {
+                    android.widget.Toast.makeText(
+                        this, "Kavach: $name अब बिना VPN के चलेगा — app बंद करके दोबारा खोलें", android.widget.Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
+        }
+    }
+
+    private fun looksLikeVpnWarning(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val hints = listOf(
+            "detect", "turn off", "switch off", "disable", "not allowed", "not supported", "remove",
+            "close", "off", "using", "बंद", "हटा",
+        )
+        for (key in listOf("VPN", "Proxy", "प्रॉक्सी")) {
+            val nodes = try { root.findAccessibilityNodeInfosByText(key) } catch (_: Exception) { emptyList() }
+            for (n in nodes) {
+                val t = (n.text ?: n.contentDescription ?: "").toString().lowercase()
+                if (t.isEmpty() || t.length > 400) continue
+                if (hints.any { t.contains(it) }) return true
+            }
+        }
+        return false
     }
 
     override fun onInterrupt() {}

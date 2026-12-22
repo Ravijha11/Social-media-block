@@ -29,6 +29,7 @@ object LockStore {
     private const val K_BOOT = "last_boot"
     private const val K_CATEGORIES = "categories"
     private const val K_CUSTOM_APPS = "custom_apps"
+    private const val K_SHIELD_EXEMPT = "shield_exempt"
     private const val K_CUSTOM_DOMAINS = "custom_domains"
     private const val K_CUSTOM_WORDS = "custom_words"
     private const val K_HIDDEN = "hidden_apps"
@@ -187,6 +188,15 @@ object LockStore {
         set.remove(value)
         prefs.edit().putStringSet(key, set).apply()
         return true
+    }
+
+    /** Study apps जो VPN देखकर नहीं चलते — इनके सामने network shield रुक जाता है */
+    fun shieldExempt(): Set<String> = prefs.getStringSet(K_SHIELD_EXEMPT, emptySet())!!.toSet()
+    fun addShieldExempt(pkg: String) = addTo(K_SHIELD_EXEMPT, pkg)
+    fun removeShieldExempt(pkg: String) {
+        val set = prefs.getStringSet(K_SHIELD_EXEMPT, emptySet())!!.toMutableSet()
+        set.remove(pkg)
+        prefs.edit().putStringSet(K_SHIELD_EXEMPT, set).apply()
     }
 
     private fun addTo(key: String, value: String) {
