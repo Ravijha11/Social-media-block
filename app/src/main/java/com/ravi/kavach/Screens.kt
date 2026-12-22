@@ -69,7 +69,7 @@ private val BOTTOM_SPACE = 120.dp
 data class CatUi(val title: String, val desc: String, val icon: ImageVector, val color: Color)
 
 fun Category.ui(): CatUi = when (this) {
-    Category.SOCIAL -> CatUi("Social media", "Instagram, Threads, Facebook, Messenger, X, Snapchat", Icons.Rounded.Groups, K.Blue)
+    Category.SOCIAL -> CatUi("Social media", "Instagram + Lite & mods, every Meta app, X, Snapchat", Icons.Rounded.Groups, K.Blue)
     Category.TELEGRAM -> CatUi("Telegram", "Every Telegram app — Telegram X, Plus, Nekogram, Graph…", Icons.Rounded.Send, K.Blue)
     Category.SHORT_VIDEO -> CatUi("Short video", "ShareChat, Moj, Josh, Chingari, MX TakaTak", Icons.Rounded.SmartDisplay, K.Amber)
     Category.COMMUNITY -> CatUi("LinkedIn, Reddit, Discord", "Apps and websites", Icons.Rounded.Forum, K.Violet)
@@ -470,14 +470,17 @@ fun BlocklistScreen(state: UiState, onChanged: () -> Unit) {
                 Triple(Icons.Rounded.RestartAlt, "No Safe Mode, no reset", "Factory reset from Settings is blocked"),
                 Triple(Icons.Rounded.InstallMobile, "No sideloaded apps", "APK installs blocked; blocked apps auto-remove"),
                 Triple(Icons.Rounded.VpnLock, "DNS, VPN & date locked", "Filters can't be bypassed"),
+                Triple(Icons.Rounded.Shield, "Network shield", "Blocked sites fail in every app, not just Chrome"),
             ).forEachIndexed { i, (ic, t, s) ->
                 if (i > 0) KDivider()
+                val shieldRow = i == 4
+                val on = state.owner && state.active && (!shieldRow || DnsVpnService.running)
                 KRow(
                     ic, if (state.owner) K.Accent else K.Faint, t, s,
                     trailing = {
                         Text(
-                            if (state.owner && state.active) "On" else if (state.owner) "Ready" else "Setup",
-                            color = if (state.owner) K.Accent else K.Amber, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, fontFamily = Inter,
+                            if (on) "On" else if (state.owner && state.active) "Starting" else if (state.owner) "Ready" else "Setup",
+                            color = if (on || (state.owner && !state.active)) K.Accent else K.Amber, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, fontFamily = Inter,
                         )
                     },
                 )

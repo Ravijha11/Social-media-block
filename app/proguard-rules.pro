@@ -6,3 +6,4 @@
 -keep class com.ravi.kavach.BootReceiver { *; }
 -keep class com.ravi.kavach.InstallResultReceiver { *; }
 -keep class com.ravi.kavach.ProtectionService { *; }
+-keep class com.ravi.kavach.DnsVpnService { *; }

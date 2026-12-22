@@ -13,14 +13,24 @@ enum class Category(
     val desc: String,
     val packages: Set<String>,
     val domains: List<String>,
+    /** सिर्फ network shield (DNS) के लिए — CDN वगैरह */
+    val dnsExtra: List<String> = emptyList(),
 ) {
     SOCIAL(
         "social", "Social media",
-        "Instagram, Threads, Facebook, Messenger, X (Twitter), Snapchat, Pinterest, TikTok…",
+        "Instagram (+Lite, Threads, Edits, हर mod), Facebook (+Lite, Messenger, हर Meta app), X, Snapchat, Pinterest…",
         setOf(
-            "com.instagram.android", "com.instagram.lite", "com.instagram.barcelona",
+            // Instagram family
+            "com.instagram.android", "com.instagram.lite", "com.instagram.barcelona", "com.instagram.basel",
+            "com.instagram.boomerang", "com.instagram.layout",
+            // Facebook / Meta family (WhatsApp छोड़कर)
             "com.facebook.katana", "com.facebook.lite", "com.facebook.orca", "com.facebook.mlite",
-            "com.facebook.pages.app", "com.facebook.appmanager", "com.facebook.services", "com.facebook.system",
+            "com.facebook.talk", "com.facebook.pages.app", "com.facebook.adsmanager", "com.facebook.work",
+            "com.facebook.workchat", "com.facebook.stella", "com.oculus.twilight",
+            "com.facebook.appmanager", "com.facebook.services", "com.facebook.system",
+            // Facebook/Instagram चलाने वाले "wrapper" apps
+            "io.friendly", "com.pitchedapps.frost", "com.creativetrends.simple.app.free", "com.creativetrends.simple.app.pro",
+            // X, Snapchat, बाकी
             "com.twitter.android", "com.twitter.android.lite",
             "com.snapchat.android",
             "com.pinterest", "com.tumblr", "xyz.blueskyweb.app", "org.joinmastodon.android",
@@ -28,11 +38,17 @@ enum class Category(
             "com.bd.nproject",
         ),
         listOf(
-            "instagram.com", "threads.net", "threads.com", "facebook.com", "fb.com", "fb.me",
-            "messenger.com", "m.me", "x.com", "twitter.com", "t.co", "snapchat.com",
-            "pinterest.com", "pin.it", "tumblr.com", "bsky.app", "tiktok.com", "lemon8-app.com",
-            "mastodon.social",
+            "instagram.com", "instagr.am", "ig.me", "threads.net", "threads.com",
+            "facebook.com", "fb.com", "fb.me", "fb.watch", "messenger.com", "m.me", "workplace.com", "meta.ai",
+            "x.com", "twitter.com", "t.co", "snapchat.com", "snap.com",
+            "pinterest.com", "pin.it", "tumblr.com", "bsky.app", "tiktok.com", "lemon8-app.com", "mastodon.social",
+            // बिना login Instagram/Twitter देखने वाली sites
+            "picuki.com", "imginn.com", "dumpor.com", "dumpor.io", "storiesig.info", "anonyig.com", "inflact.com",
+            "gramhir.com", "pixwox.com", "greatfon.com", "iganony.io", "picnob.com", "pixnoy.com", "imgsed.com",
+            "instanavigation.com", "storiesdown.com", "smihub.com", "mollygram.com", "insta-stories-viewer.com",
+            "nitter.net", "xcancel.com",
         ),
+        dnsExtra = listOf("cdninstagram.com", "sc-cdn.net", "snapads.com", "snap-dev.net", "snapkit.com", "twimg.com"),
     ),
     TELEGRAM(
         "telegram", "Telegram (सारे apps)",
@@ -43,7 +59,11 @@ enum class Category(
             "ir.ilmili.telegraph", "com.iMe.android", "org.vidogram.messenger", "com.exteragram.messenger",
             "uz.unnarsx.cherrygram", "org.forkgram.messenger", "com.radolyn.ayugram",
         ),
-        listOf("telegram.org", "telegram.me", "t.me", "telegra.ph", "tdesktop.com"),
+        listOf(
+            "telegram.org", "telegram.me", "t.me", "telegra.ph", "tdesktop.com", "telegram.dog", "telesco.pe",
+            "tgstat.com", "telemetr.io",
+        ),
+        dnsExtra = listOf("cdn-telegram.org", "telegram-cdn.org"),
     ),
     SHORT_VIDEO(
         "short_video", "Short video apps",
@@ -135,7 +155,7 @@ enum class Category(
             "com.UCMobile.intl", "com.uc.browser.en", "com.mi.globalbrowser", "com.android.browser",
             "com.duckduckgo.mobile.android", "org.torproject.torbrowser", "com.kiwibrowser.browser",
             "com.vivaldi.browser", "com.yandex.browser", "com.heytap.browser", "com.coloros.browser",
-            "com.cloudmosa.puffinFree", "mark.via.gp", "com.chrome.beta", "com.chrome.dev", "com.chrome.canary",
+            "com.cloudmosa.puffinFree", "mark.via.gp", "com.chimbori.hermitcrab", "com.cylonid.nativealpha", "com.chrome.beta", "com.chrome.dev", "com.chrome.canary",
         ),
         emptyList(),
     ),
@@ -185,6 +205,7 @@ object Rules {
             if (c.id in cats && pkg in c.packages) return true
         }
         if (Category.TELEGRAM.id in cats && isTelegramClient(ctx, pkg)) return true
+        if (Category.SOCIAL.id in cats && isMetaOrSnapClient(ctx, pkg)) return true
         if (Category.BYPASS_TOOLS.id in cats && isVpnApp(ctx, pkg)) return true
         if (Category.OTHER_BROWSERS.id in cats && pkg in browserPackages(ctx)) return true
         return false
@@ -227,8 +248,47 @@ object Rules {
         return set
     }
 
+    private val socialCache = HashMap<String, Boolean>()
+
+    private val SOCIAL_PKG_WORDS = listOf("instagram", "facebook", "snapchat", "honista", "instander", "aeroinsta", "gbinsta", "instapro")
+    private val SOCIAL_LABEL_WORDS = setOf(
+        "instagram", "facebook", "snapchat", "honista", "instander", "aeroinsta", "instapro", "gbinsta",
+        "instaplus", "instagold", "insta pro", "insta plus", "insta lite", "fb lite", "इंस्टाग्राम", "फेसबुक",
+    )
+    private val SOCIAL_EXACT_LABELS = setOf("messenger", "messenger lite", "threads", "insta", "fb")
+    private val SOCIAL_ACTIVITY_PREFIXES = listOf(
+        "com.instagram.", "com.facebook.katana.", "com.facebook.orca.", "com.facebook.lite.",
+        "com.facebook.mlite.", "com.facebook.messaging.", "com.snapchat.android.", "com.snap.mushroom.",
+    )
+
+    /**
+     * Instagram / Facebook / Snapchat के हर रूप को पकड़ो — Lite, mod (Honista, Instander, AeroInsta,
+     * InstaPro…), clone, downloader, "for Facebook" वाले apps। Mods अंदर से वही Instagram code
+     * (com.instagram.*) रखते हैं, इसलिए नाम/package बदल दें तब भी पकड़े जाते हैं।
+     */
+    @Suppress("DEPRECATION")
+    fun isMetaOrSnapClient(ctx: Context, pkg: String): Boolean {
+        synchronized(socialCache) { socialCache[pkg]?.let { return it } }
+        val lower = pkg.lowercase()
+        var result = SOCIAL_PKG_WORDS.any { lower.contains(it) } || lower.startsWith("com.snap.")
+        if (!result) {
+            try {
+                val pm = ctx.packageManager
+                val info = pm.getPackageInfo(pkg, PackageManager.GET_ACTIVITIES)
+                val system = ((info.applicationInfo?.flags ?: 0) and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
+                val label = " " + normalize(info.applicationInfo?.loadLabel(pm)?.toString() ?: "") + " "
+                result = SOCIAL_LABEL_WORDS.any { label.contains(" ${normalize(it)} ") || label.contains(" ${normalize(it)}") } ||
+                    label.trim() in SOCIAL_EXACT_LABELS ||
+                    (!system && info.activities?.any { a -> SOCIAL_ACTIVITY_PREFIXES.any { a.name.startsWith(it) } } == true)
+            } catch (_: Exception) {}
+        }
+        synchronized(socialCache) { socialCache[pkg] = result }
+        return result
+    }
+
     /** Package install/remove होने पर cache साफ़ */
     fun invalidateCaches(pkg: String) {
+        synchronized(socialCache) { socialCache.remove(pkg) }
         synchronized(telegramCache) { telegramCache.remove(pkg) }
         synchronized(vpnCache) { vpnCache.remove(pkg) }
         browserCacheAt = 0L
@@ -334,7 +394,7 @@ object Rules {
         val t = " " + normalize(raw) + " "
         val cats = LockStore.enabledCategories()
         val words = buildList {
-            if (Category.SOCIAL.id in cats) addAll(listOf("instagram", "insta", "facebook", "snapchat", "twitter", "threads", "pinterest", "tiktok", "messenger", "tumblr", "bluesky"))
+            if (Category.SOCIAL.id in cats) addAll(listOf("instagram", "insta", "instagram lite", "insta lite", "honista", "instander", "aeroinsta", "insta pro", "instapro", "gb insta", "facebook", "fb", "fb lite", "facebook lite", "messenger", "messenger lite", "meta business", "pages manager", "snapchat", "snap", "twitter", "threads", "pinterest", "tiktok", "tumblr", "bluesky", "story saver", "story viewer", "reels downloader", "insta downloader"))
             if (Category.TELEGRAM.id in cats) addAll(listOf("telegram", "nekogram", "plus messenger", "graph messenger", "vidogram", "teligram", "टेलीग्राम"))
             if (Category.SHORT_VIDEO.id in cats) addAll(listOf("sharechat", "moj", "josh app", "josh video", "chingari", "takatak", "roposo", "likee"))
             if (Category.COMMUNITY.id in cats) addAll(listOf("linkedin", "reddit", "discord"))

@@ -64,6 +64,8 @@ class ProtectionService : Service() {
                             break
                         }
                         Policy.scanInstalled(applicationContext)
+                    Policy.ensureShield(applicationContext)
+                    Policy.applyPrivateDns(applicationContext)
                         Policy.ensureAccessibility(applicationContext)
                         val text = notifText()
                         if (text != lastText) {

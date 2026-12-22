@@ -42,6 +42,7 @@ object Policy {
             add(UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY)
         }
         if (Build.VERSION.SDK_INT >= 34) add("no_add_clone_profile") // Dual apps / Second space बंद
+        if (Build.VERSION.SDK_INT >= 35) add("no_add_private_profile") // Private space बंद
     }
 
     fun admin(ctx: Context) = ComponentName(ctx, AdminReceiver::class.java)
@@ -77,6 +78,7 @@ object Policy {
         if (!owner) return
         applyRestrictions(ctx)
         applyChromePolicy(ctx)
+        ensureShield(ctx)
         applyPrivateDns(ctx)
         scanInstalled(ctx)
         grantNotifications(ctx)
@@ -122,14 +124,39 @@ object Policy {
         try { dpm(ctx).setApplicationRestrictions(admin(ctx), Rules.CHROME, b) } catch (e: Exception) { Log.w(TAG, "chrome: $e") }
     }
 
-    /** पूरे phone का DNS → CleanBrowsing Family Filter (adult + proxy/VPN sites बंद, Google/YouTube SafeSearch) */
-    private fun applyPrivateDns(ctx: Context) {
-        if (Build.VERSION.SDK_INT < 29 || !Rules.isOn(Category.ADULT)) return
+    /**
+     * Network shield (हमारा DNS-only VPN) चलता रहे — Device Owner इसे always-on बनाता है,
+     * इसलिए user इसे बंद नहीं कर सकता और system खुद इसे दोबारा चालू करता है।
+     */
+    fun ensureShield(ctx: Context) {
+        if (!isDeviceOwner(ctx) || !LockStore.isActive()) return
         val d = dpm(ctx); val a = admin(ctx)
         try {
-            val already = d.getGlobalPrivateDnsMode(a) == DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME &&
-                d.getGlobalPrivateDnsHost(a) == DNS_HOST
-            if (!already) d.setGlobalPrivateDnsModeSpecifiedHost(a, DNS_HOST)
+            if (d.getAlwaysOnVpnPackage(a) != ctx.packageName) d.setAlwaysOnVpnPackage(a, ctx.packageName, false)
+        } catch (e: Exception) { Log.w(TAG, "always-on vpn: $e") }
+        if (!DnsVpnService.running) {
+            try {
+                if (android.net.VpnService.prepare(ctx) == null) ctx.startService(Intent(ctx, DnsVpnService::class.java))
+            } catch (e: Exception) { Log.w(TAG, "shield start: $e") }
+        }
+    }
+
+    /**
+     * DNS filter:
+     * - Shield चल रहा है → सारे DNS उसी से (वो अंदर से CleanBrowsing Family इस्तेमाल करता है)
+     * - Shield नहीं चला → Private DNS = CleanBrowsing Family (adult filter फिर भी रहे)
+     */
+    fun applyPrivateDns(ctx: Context) {
+        if (Build.VERSION.SDK_INT < 29 || !isDeviceOwner(ctx)) return
+        val d = dpm(ctx); val a = admin(ctx)
+        try {
+            val mode = d.getGlobalPrivateDnsMode(a)
+            if (DnsVpnService.running) {
+                if (mode != DevicePolicyManager.PRIVATE_DNS_MODE_OPPORTUNISTIC) d.setGlobalPrivateDnsModeOpportunistic(a)
+            } else if (Rules.isOn(Category.ADULT)) {
+                val already = mode == DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME && d.getGlobalPrivateDnsHost(a) == DNS_HOST
+                if (!already) d.setGlobalPrivateDnsModeSpecifiedHost(a, DNS_HOST)
+            }
         } catch (e: Exception) { Log.w(TAG, "dns: $e") }
     }
 
@@ -190,6 +217,8 @@ object Policy {
             }
             try { d.setUninstallBlocked(a, ctx.packageName, false) } catch (_: Exception) {}
             try { d.setApplicationRestrictions(a, Rules.CHROME, Bundle()) } catch (_: Exception) {}
+            try { d.setAlwaysOnVpnPackage(a, null, false) } catch (_: Exception) {}
+            DnsVpnService.shutdown()
             if (Build.VERSION.SDK_INT >= 29) {
                 try { d.setGlobalPrivateDnsModeOpportunistic(a) } catch (_: Exception) {}
             }
