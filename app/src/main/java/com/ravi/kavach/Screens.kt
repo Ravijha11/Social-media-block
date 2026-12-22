@@ -415,9 +415,8 @@ fun FocusScreen(state: UiState, onChanged: () -> Unit) {
 fun BlocklistScreen(state: UiState, onChanged: () -> Unit) {
     val ctx = LocalContext.current
     var picker by remember { mutableStateOf(false) }
-    var studyPicker by remember { mutableStateOf(false) }
     var version by remember { mutableIntStateOf(0) }
-    val studyApps = remember(version, state.categories) { LockStore.shieldExempt().sortedBy { appName(ctx, it).lowercase() } }
+
     val apps = remember(version, state.categories) { LockStore.customApps().sorted() }
     val domains = remember(version, state.categories) { LockStore.customDomains().sorted() }
     val words = remember(version, state.categories) { LockStore.customWords().sorted() }
@@ -465,24 +464,6 @@ fun BlocklistScreen(state: UiState, onChanged: () -> Unit) {
             }
         }
 
-        SectionTitle("Study apps")
-        Text(
-            "Some study apps refuse to open when they see a VPN. For these, the network shield steps aside while they're open — every app block stays on. Kavach adds them by itself when it sees a “VPN detected” message.",
-            color = K.Muted, fontSize = 13.sp, lineHeight = 19.sp, fontFamily = Inter,
-            modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 10.dp),
-        )
-        KGroup {
-            studyApps.forEachIndexed { i, pkg ->
-                if (i > 0) KDivider()
-                KRow(
-                    Icons.Rounded.School, K.Blue, appName(ctx, pkg), "Shield pauses while it's open",
-                    trailing = { RemoveOrLock(true) { LockStore.removeShieldExempt(pkg); DnsVpnService.reload(); changed() } },
-                )
-            }
-            if (studyApps.isNotEmpty()) KDivider()
-            KRow(Icons.Rounded.Add, K.Accent, "Add a study app", "If an app says “VPN / proxy detected”", onClick = { studyPicker = true })
-        }
-
         SectionTitle("Strict mode protections", badge = if (state.owner) "ON" else null)
         KGroup {
             listOf(
@@ -490,16 +471,15 @@ fun BlocklistScreen(state: UiState, onChanged: () -> Unit) {
                 Triple(Icons.Rounded.RestartAlt, "No Safe Mode, no reset", "Factory reset from Settings is blocked"),
                 Triple(Icons.Rounded.InstallMobile, "No sideloaded apps", "APK installs blocked; blocked apps auto-remove"),
                 Triple(Icons.Rounded.VpnLock, "DNS, VPN & date locked", "Filters can't be bypassed"),
-                Triple(Icons.Rounded.Shield, "Network shield", "Blocked sites fail in every app, not just Chrome"),
+                Triple(Icons.Rounded.Shield, "In-app pages watched", "Instagram, Facebook, Telegram pages close inside any app"),
             ).forEachIndexed { i, (ic, t, s) ->
                 if (i > 0) KDivider()
-                val shieldRow = i == 4
-                val on = state.owner && state.active && (!shieldRow || DnsVpnService.running)
+                val on = state.owner && state.active
                 KRow(
                     ic, if (state.owner) K.Accent else K.Faint, t, s,
                     trailing = {
                         Text(
-                            if (on) "On" else if (state.owner && state.active) "Starting" else if (state.owner) "Ready" else "Setup",
+                            if (on) "On" else if (state.owner) "Ready" else "Setup",
                             color = if (on || (state.owner && !state.active)) K.Accent else K.Amber, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, fontFamily = Inter,
                         )
                     },
@@ -508,9 +488,6 @@ fun BlocklistScreen(state: UiState, onChanged: () -> Unit) {
         }
     }
 
-    if (studyPicker) AppPicker(onDismiss = { studyPicker = false }, title = "Add a study app", study = true) { pkg ->
-        LockStore.addShieldExempt(pkg); DnsVpnService.reload(); changed(); toast(ctx, "${appName(ctx, pkg)} will open normally now")
-    }
     if (picker) AppPicker(onDismiss = { picker = false }) { pkg ->
         LockStore.addCustomApp(pkg); changed(); toast(ctx, "${appName(ctx, pkg)} added")
     }
@@ -579,7 +556,7 @@ private fun AddInput(hint: String, onAdd: (String) -> Unit) {
 private data class AppItem(val pkg: String, val label: String, val icon: ImageBitmap?)
 
 @Composable
-private fun AppPicker(onDismiss: () -> Unit, title: String = "Add an app", study: Boolean = false, onPick: (String) -> Unit) {
+private fun AppPicker(onDismiss: () -> Unit, title: String = "Add an app", onPick: (String) -> Unit) {
     val ctx = LocalContext.current
     var query by remember { mutableStateOf("") }
     val apps by produceState<List<AppItem>?>(null) {
@@ -609,12 +586,9 @@ private fun AppPicker(onDismiss: () -> Unit, title: String = "Add an app", study
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = K.Accent) }
             } else {
                 val custom = LockStore.customApps()
-                val exempt = LockStore.shieldExempt()
                 LazyColumn(Modifier.clip(RoundedCornerShape(24.dp)).background(K.Surface)) {
                     items(list.filter { query.isBlank() || it.label.contains(query, true) || it.pkg.contains(query, true) }, key = { it.pkg }) { app ->
-                        val added = study && app.pkg in exempt
-                        val notAllowed = study && !added && !Rules.canExemptFromShield(ctx, app.pkg)
-                        val blocked = if (study) added || notAllowed else app.pkg in custom || Rules.isBlockedPackage(ctx, app.pkg)
+                        val blocked = app.pkg in custom || Rules.isBlockedPackage(ctx, app.pkg)
                         Row(
                             Modifier.fillMaxWidth().clickable(enabled = !blocked) { onPick(app.pkg); onDismiss() }
                                 .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -627,9 +601,7 @@ private fun AppPicker(onDismiss: () -> Unit, title: String = "Add an app", study
                                 Text(app.label, color = K.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium, fontFamily = Inter)
                                 Text(app.pkg, color = K.Faint, fontSize = 11.sp, fontFamily = Inter, maxLines = 1)
                             }
-                            if (added) Chip("Added", K.Accent, K.Accent.copy(alpha = 0.12f))
-                            else if (notAllowed) Chip("Not allowed", K.Faint)
-                            else if (blocked) Chip("Blocking", K.Accent, K.Accent.copy(alpha = 0.12f))
+                            if (blocked) Chip("Blocking", K.Accent, K.Accent.copy(alpha = 0.12f))
                         }
                     }
                 }

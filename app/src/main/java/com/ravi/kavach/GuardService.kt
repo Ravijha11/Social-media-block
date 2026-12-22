@@ -44,13 +44,7 @@ class GuardService : AccessibilityService() {
         "com.google.android.youtube:id/shorts_container",
     )
 
-    // ---- network shield ↔ study apps
-    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
-    private val resumeLater = Runnable { DnsVpnService.resume() }
-    private var fgPkg = ""
-    private var fgSince = 0L
-    private var lastScanAt = 0L
-    @Volatile private var launchers: Set<String>? = null
+    private var lastWebScanAt = 0L
     private val userAppCache = HashMap<String, Boolean>()
 
     private var lastActionAt = 0L
@@ -102,9 +96,6 @@ class GuardService : AccessibilityService() {
             Thread { Policy.enforce(applicationContext) }.start()
         }
 
-        shieldFollow(event, pkg)
-        if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED && pkg !in guardedSettings) return
-
         // 1) Blocked app — बाहर भेजो और (नया install हो तो) हटा दो
         if (Rules.isBlockedPackage(this, pkg)) {
             if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || throttleOk()) {
@@ -113,6 +104,12 @@ class GuardService : AccessibilityService() {
             }
             return
         }
+
+        // 1b) दूसरे apps के अंदर का browser
+        if (pkg != Rules.CHROME && pkg !in guardedSettings && pkg != "com.whatsapp" &&
+            (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED || event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) &&
+            isUserApp(pkg)
+        ) checkInAppBrowser(pkg)
 
         // 2) Search box में typing
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED && pkg in searchSurfaces) {
@@ -280,102 +277,59 @@ class GuardService : AccessibilityService() {
         try { startActivity(intent) } catch (_: Exception) {}
     }
 
-    // ------------------------------------------------- shield ↔ study apps
+    // ------------------------------------------- किसी भी app के अंदर का browser
 
-    private fun launcherPackages(): Set<String> = launchers ?: try {
-        packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
-            .map { it.activityInfo.packageName }.toSet().also { launchers = it }
-    } catch (_: Exception) { emptySet() }
-
-    /** असली app (launcher से खुलने वाला), keyboard/system popup नहीं */
-    private fun isUserFacingApp(pkg: String): Boolean = userAppCache.getOrPut(pkg) {
+    /** असली user app (system popup / keyboard नहीं) */
+    private fun isUserApp(pkg: String): Boolean = userAppCache.getOrPut(pkg) {
         try {
-            val imes = getSystemService(android.view.inputmethod.InputMethodManager::class.java)
-                .inputMethodList.map { it.packageName }
-            packageManager.getLaunchIntentForPackage(pkg) != null && pkg !in imes
+            val ai = packageManager.getApplicationInfo(pkg, 0)
+            (ai.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0 || pkg == Rules.GOOGLE_APP ||
+                pkg.startsWith("com.google.android.")
         } catch (_: Exception) { false }
     }
 
-    private fun labelOf(pkg: String): String = try {
-        packageManager.getApplicationInfo(pkg, 0).loadLabel(packageManager).toString()
-    } catch (_: Exception) { "" }
-
     /**
-     * Study app (जो VPN देखकर नहीं चलता) सामने आए → shield रोको।
-     * कोई और app खुले → shield वापस। Home screen पर 45 सेकंड बाद वापस (ताकि app दोबारा खोल सकें)।
+     * बिना VPN के: किसी app में अंदर वाला browser (WebView) Instagram / Facebook / Telegram /
+     * Snapchat या adult page खोले → उसका title पढ़कर तुरंत वापस।
+     * (Chrome और Chrome Custom Tabs पहले से Chrome policy से बंद हैं।)
      */
-    private fun shieldFollow(event: AccessibilityEvent, pkg: String) {
+    private fun checkInAppBrowser(pkg: String) {
         val now = SystemClock.elapsedRealtime()
-        val exempt = LockStore.shieldExempt()
-        when (event.eventType) {
-            AccessibilityEvent.TYPE_VIEW_CLICKED -> {
-                // Home screen पर study app के icon पर tap — app खुलने से पहले ही shield हटा दो
-                if (exempt.isNotEmpty() && pkg in launcherPackages()) {
-                    val t = ((event.text?.joinToString(" ") ?: "") + " " + (event.contentDescription ?: "")).lowercase().trim()
-                    if (t.isNotEmpty() && exempt.any { val l = labelOf(it).lowercase(); l.isNotEmpty() && t.contains(l) }) {
-                        handler.removeCallbacks(resumeLater)
-                        DnsVpnService.pause()
-                    }
-                }
-            }
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
-                when {
-                    pkg in exempt -> {
-                        handler.removeCallbacks(resumeLater)
-                        DnsVpnService.pause()
-                        if (pkg != fgPkg) { fgPkg = pkg; fgSince = now }
-                    }
-                    pkg in launcherPackages() -> {
-                        fgPkg = pkg; fgSince = now
-                        if (DnsVpnService.paused) {
-                            handler.removeCallbacks(resumeLater)
-                            handler.postDelayed(resumeLater, 45_000)
-                        }
-                    }
-                    isUserFacingApp(pkg) -> {
-                        if (pkg != fgPkg) { fgPkg = pkg; fgSince = now }
-                        handler.removeCallbacks(resumeLater)
-                        DnsVpnService.resume()
-                    }
-                }
-            }
-        }
-
-        // "VPN detected" वाला message दिखा? → वो app अपने-आप study app बन जाए
-        val scanType = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
-            event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
-        if (scanType && DnsVpnService.running && pkg == fgPkg && pkg !in exempt &&
-            now - fgSince < 30_000 && now - lastScanAt > 700
-        ) {
-            lastScanAt = now
-            if (looksLikeVpnWarning() && Rules.canExemptFromShield(this, pkg)) {
-                LockStore.addShieldExempt(pkg)
-                DnsVpnService.pause()
-                val name = labelOf(pkg).ifEmpty { "This app" }
-                handler.post {
-                    android.widget.Toast.makeText(
-                        this, "Kavach: $name अब बिना VPN के चलेगा — app बंद करके दोबारा खोलें", android.widget.Toast.LENGTH_LONG,
-                    ).show()
-                }
+        if (now - lastWebScanAt < 1200) return
+        lastWebScanAt = now
+        val root = rootInActiveWindow ?: return
+        val webs = ArrayList<AccessibilityNodeInfo>()
+        findWebViews(root, webs, 0, intArrayOf(0))
+        for (w in webs) {
+            val titles = ArrayList<String>()
+            collectTitles(w, titles, 0)
+            for (t in titles) {
+                val hit = Rules.blockedPageTitle(t) ?: (if (Rules.isAdultText(t)) "That page" else null) ?: continue
+                if (!throttleOk()) return
+                performGlobalAction(GLOBAL_ACTION_BACK)
+                showBlocked("$hit is blocked")
+                return
             }
         }
     }
 
-    private fun looksLikeVpnWarning(): Boolean {
-        val root = rootInActiveWindow ?: return false
-        val hints = listOf(
-            "detect", "turn off", "switch off", "disable", "not allowed", "not supported", "remove",
-            "close", "off", "using", "बंद", "हटा",
-        )
-        for (key in listOf("VPN", "Proxy", "प्रॉक्सी")) {
-            val nodes = try { root.findAccessibilityNodeInfosByText(key) } catch (_: Exception) { emptyList() }
-            for (n in nodes) {
-                val t = (n.text ?: n.contentDescription ?: "").toString().lowercase()
-                if (t.isEmpty() || t.length > 400) continue
-                if (hints.any { t.contains(it) }) return true
-            }
+    private fun findWebViews(n: AccessibilityNodeInfo, out: MutableList<AccessibilityNodeInfo>, depth: Int, budget: IntArray) {
+        if (depth > 30 || budget[0]++ > 500 || out.size >= 3) return
+        if (n.className?.toString() == "android.webkit.WebView") { out.add(n); return }
+        for (i in 0 until n.childCount) {
+            val c = try { n.getChild(i) } catch (_: Exception) { null } ?: continue
+            findWebViews(c, out, depth + 1, budget)
         }
-        return false
+    }
+
+    /** सिर्फ WebView और उसका पहला child (page का title) — page के अंदर का text नहीं, ताकि study apps न रुकें */
+    private fun collectTitles(n: AccessibilityNodeInfo, out: MutableList<String>, depth: Int) {
+        if (depth > 1 || out.size > 4) return
+        listOf(n.text, n.contentDescription).forEach { v -> v?.toString()?.trim()?.let { if (it.isNotEmpty() && it.length < 90) out.add(it) } }
+        for (i in 0 until minOf(n.childCount, 1)) {
+            val c = try { n.getChild(i) } catch (_: Exception) { null } ?: continue
+            collectTitles(c, out, depth + 1)
+        }
     }
 
     override fun onInterrupt() {}

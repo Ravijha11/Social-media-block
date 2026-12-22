@@ -211,20 +211,6 @@ object Rules {
         return false
     }
 
-    /**
-     * कौन सा app "study app" (shield-free) बन सकता है: सिर्फ आम user apps —
-     * कोई browser, Chrome, Google, YouTube, Play Store, system app या blocked app नहीं।
-     */
-    fun canExemptFromShield(ctx: Context, pkg: String): Boolean {
-        if (pkg == ctx.packageName || pkg in NEVER_BLOCK) return false
-        if (pkg in browserPackages(ctx) || isBlockedPackage(ctx, pkg)) return false
-        return try {
-            val ai = ctx.packageManager.getApplicationInfo(pkg, 0)
-            (ai.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0 &&
-                ctx.packageManager.getLaunchIntentForPackage(pkg) != null
-        } catch (_: Exception) { false }
-    }
-
     private val vpnCache = HashMap<String, Boolean>()
 
     /** जो भी app अपनी VPN service रखता है (हर VPN, proxy, DNS changer) — नाम कुछ भी हो। */
@@ -329,6 +315,26 @@ object Rules {
         }
         synchronized(telegramCache) { telegramCache[pkg] = result }
         return result
+    }
+
+    /** WebView page title से पहचानो: "Instagram", "Log in • Instagram", "Telegram: Contact @x"… */
+    fun blockedPageTitle(title: String): String? {
+        val t = " " + normalize(title) + " "
+        val cats = LockStore.enabledCategories()
+        if (Category.SOCIAL.id in cats) {
+            for ((w, name) in listOf("instagram" to "Instagram", "facebook" to "Facebook", "snapchat" to "Snapchat")) {
+                if (t.contains(" $w ")) return name
+            }
+            if (t.trim() == "threads" || t.endsWith(" threads ") && t.contains(" @")) return "Threads"
+            if (t.trim() == "messenger" || t.contains(" messenger com ")) return "Messenger"
+        }
+        val raw = title.lowercase().trim()
+        if (Category.TELEGRAM.id in cats && (raw.startsWith("telegram") || raw.contains("telegram web") || raw.contains("t.me/"))) return "Telegram"
+        for (d in LockStore.customDomains()) {
+            val n = normalize(d)
+            if (n.isNotEmpty() && t.contains(" $n ")) return d
+        }
+        return null
     }
 
     /** Chrome policy + accessibility दोनों के लिए सारी blocked websites */
